@@ -174,6 +174,17 @@ test("a server failure keeps the sale on the device and sends it later", async (
   assert.equal(await cashier.evaluate(() => JSON.parse(localStorage.queue).length), 1); await cashier.unroute("**/api/sales");
   await cashier.tap("[data-tab=sales]"); await cashier.tap(".unsent .btn"); await cashier.waitForFunction(() => localStorage.queue === "[]", null, { timeout: 8000 }); assert.equal(t.sql("SELECT COUNT(*) n FROM sales")[0].n, n + 1);
 });
+// Cloudflare's daily limit answers with its own page, and a Wi-Fi sign-in page can even answer 200. Neither came from the app.
+for (const status of [429, 200]) test(`a ${status} page that isn't the app's own answer keeps the sale on the device and sends it later`, async () => {
+  const waiting = () => cashier.evaluate(() => JSON.parse(localStorage.queue)), n = t.sql("SELECT COUNT(*) n FROM sales")[0].n;
+  await cashier.route("**/api/sales", (r) => (r.request().method() === "POST" ? r.fulfill({ status, contentType: "text/html", body: "<!doctype html><title>Error 1027</title>" }) : r.continue()));
+  await cashier.tap("[data-tab=sell]"); await cashier.tap(".tile >> text=Roti"); await cashier.tap(".peek-open"); await cashier.tap(".nota .btn.main"); await cashier.tap("text=QRIS"); await cashier.tap("dialog footer .main");
+  await cashier.waitForSelector(".paper", { timeout: 5000 }); await cashier.tap("dialog footer .main"); assert.equal((await waiting()).length, 1);
+  // Sending while the page is still in the way must neither drop the sale nor mark it as refused.
+  await cashier.tap("[data-tab=sales]"); const listed = cashier.waitForResponse("**/api/products"); await cashier.tap(".unsent .btn"); await listed;
+  const q = await waiting(); assert.equal(q.length, 1); assert.equal(q[0].error, undefined);
+  await cashier.unroute("**/api/sales"); await cashier.tap(".unsent .btn"); await cashier.waitForFunction(() => localStorage.queue === "[]", null, { timeout: 8000 }); assert.equal(t.sql("SELECT COUNT(*) n FROM sales")[0].n, n + 1);
+});
 test("the app locks, and opening it asks for the fingerprint by itself", async () => {
   await owner.evaluate(() => sessionStorage.clear()); await owner.reload(); await owner.waitForSelector(".till", { timeout: 8000 });
   await owner.verified(false); await owner.evaluate(() => sessionStorage.clear()); await owner.reload(); await owner.waitForSelector(".finger:not([disabled])"); await sleep(800); assert.equal(await owner.$(".till"), null, "a failed fingerprint stays out");

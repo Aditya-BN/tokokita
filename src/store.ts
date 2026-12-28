@@ -61,8 +61,11 @@ async function call<T>(method: string, path: string, data?: unknown, wait = 20_0
       body: method === "GET" ? undefined : JSON.stringify(data ?? {}),
     });
   } catch { throw new ApiError("network", 0); }
-  const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!r.ok) throw new ApiError(String(j.error ?? "server"), r.status, j);
+  const j = (await r.json().catch(() => null)) as Record<string, unknown> | null;
+  // The app always answers with a JSON object, and names the error when it refuses. Anything else, such as Cloudflare's
+  // page at the daily limit or a Wi-Fi sign-in page, never came from the app, so whatever its status, the server is out.
+  if (!j || typeof j !== "object" || (!r.ok && typeof j.error !== "string")) throw new ApiError("server", 503);
+  if (!r.ok) throw new ApiError(String(j.error), r.status, j);
   return j as T;
 }
 export async function api<T = Record<string, unknown>>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, data?: unknown, wait?: number): Promise<T> {
