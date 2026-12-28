@@ -80,7 +80,7 @@ The two direct options use standard ESC/POS commands. They have not been tried o
 | Live updates and Sheets sync | Durable Object `Hub` | 100,000 requests a day |
 | Reading packages and receipts | Workers AI | 10,000 neurons a day; the app stops at 250 photos |
 
-A three-item sale writes about 50 rows by my count, so the free plan covers around 2,000 such sales a day. These limits are shared with the other Workers in the same account. If one is reached, Cloudflare refuses requests until 07.00 WIB and does not charge. Tills that are already open keep recording sales when the database, the internet or the daily request limit gets in the way, and send them later. Known gap: a till that locks while the limit is reached can't be unlocked online, so turn the device's internet off to unlock it and keep selling. D1 also keeps restorable history for 7 days on the free plan.
+A three-item sale writes about 50 rows by my count, so the free plan covers around 2,000 such sales a day. These limits are shared with the other Workers in the same account. If one is reached, Cloudflare refuses requests until 07.00 WIB and does not charge. Tills that are already open keep recording sales when the database, the internet or the daily request limit gets in the way, and send them later. A till that locks meanwhile can still be unlocked for selling; press **Masuk** on it afterwards to send the sales. D1 also keeps restorable history for 7 days on the free plan.
 
 ## Updating
 

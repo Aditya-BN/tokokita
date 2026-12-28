@@ -190,6 +190,15 @@ test("the app locks, and opening it asks for the fingerprint by itself", async (
   await owner.verified(false); await owner.evaluate(() => sessionStorage.clear()); await owner.reload(); await owner.waitForSelector(".finger:not([disabled])"); await sleep(800); assert.equal(await owner.$(".till"), null, "a failed fingerprint stays out");
   await owner.verified(true); await owner.click(".finger"); await owner.waitForSelector(".till");
 });
+test("a till that locks at the daily limit unlocks offline, sells, and sends after a real sign-in", async () => {
+  const limit = (r) => r.fulfill({ status: 429, contentType: "text/html", body: "<!doctype html><title>Error 1027</title>" }), n = t.sql("SELECT COUNT(*) n FROM sales")[0].n;
+  await owner.evaluate(() => { sessionStorage.clear(); }); await owner.route("**/api/**", limit); await owner.reload();
+  await owner.waitForSelector(".till", { timeout: 8000 }); await owner.waitForSelector(".strip button");
+  await owner.click(".tile >> text=Roti"); await owner.keyboard.press("F4"); await owner.click("text=QRIS"); await owner.click("dialog footer .main"); await owner.waitForSelector(".paper", { timeout: 5000 }); await owner.click("dialog footer .main");
+  // Signing in while the limit lasts says so and leaves the open till alone.
+  await owner.click(".strip button"); await owner.waitForSelector(".toasts .bad"); assert.ok(await owner.$(".till")); assert.equal(await owner.evaluate(() => JSON.parse(localStorage.queue).length), 1);
+  await owner.unroute("**/api/**", limit); await owner.click(".strip button"); await owner.waitForFunction(() => localStorage.queue === "[]", null, { timeout: 8000 }); assert.equal(t.sql("SELECT COUNT(*) n FROM sales")[0].n, n + 1);
+});
 test("sensitive actions ask again after ten minutes", async () => {
   t.sql("UPDATE sessions SET auth_at=auth_at-700000"); assert.equal((await owner.api("POST", "/api/recovery")).error, "confirm_again");
   await owner.click("[data-tab=more]"); await owner.click(".entry b:text-is('Toko')"); await owner.getByLabel("Diskon tertinggi").fill("10"); await owner.click("dialog footer .main"); await owner.waitForSelector("dialog", { state: "detached" }); assert.equal(t.sql("SELECT value FROM settings WHERE key='cashier_discount'")[0].value, "10");

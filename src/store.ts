@@ -41,6 +41,8 @@ export function toast(text: string, opt: Omit<Toast, "id" | "text"> = {}) {
 export class ApiError extends Error {
   constructor(public code: string, public status: number, public data: Record<string, unknown> = {}) { super(code); }
 }
+/** No answer, or the server is out: nothing was refused, so the same request can go again later. */
+const outage = (e: unknown) => e instanceof ApiError && (e.code === "network" || e.status >= 500);
 export function explain(e: unknown): string {
   if (!(e instanceof ApiError)) { console.error(e); return t("e_server"); }
   const items = (e.data.items as { name: string; stock?: number }[] | undefined)?.map((i) => (i.stock === undefined ? i.name : `${i.name} (${i.stock})`)).join(", ");
@@ -98,14 +100,15 @@ export function opened() {
 }
 export async function unlock() {
   if (!online.value) return unlockOffline();
+  // No answer, or the server is out or over its daily limit: a locked till still has to sell, so let the device check the person.
+  // An open till has nothing to gain from that, so there the reason is shown instead.
+  const offlineIfOut = (e: unknown) => { if (outage(e) && phase.value !== "open" && load("last", null)) return unlockOffline(); throw e; };
   let o;
-  try { o = await call<any>("POST", "/api/auth/options"); } catch (e) {
-    if ((e as ApiError).code === "network" && load("last", null)) return unlockOffline();
-    throw e;
-  }
-  let response;
+  try { o = await call<any>("POST", "/api/auth/options"); } catch (e) { return offlineIfOut(e); }
+  let response, w: Welcome;
   try { response = await startAuthentication({ optionsJSON: o }); } catch (e) { throw passkeyError(e); }
-  enter(await call<Welcome>("POST", "/api/auth/verify", { response }));
+  try { w = await call<Welcome>("POST", "/api/auth/verify", { response }); } catch (e) { return offlineIfOut(e); }
+  enter(w);
 }
 /** Without internet the device itself checks the person. That opens selling only; the server still wants a real sign-in later. */
 async function unlockOffline() {
@@ -253,11 +256,11 @@ export async function sell(payment: Payment, tendered: number, note: string): Pr
       const { sale } = await api<{ sale: Sale }>("POST", "/api/sales", input);
       clearCart(); return { sale, offline: false };
     } catch (e) {
-      const { code, status } = e as ApiError;
+      const { code } = e as ApiError;
       if (code === "price_changed" || code === "out_of_stock" || code === "product_gone") await refreshProducts().catch(() => {});
       // No answer, or the server is down or over its daily limit: the customer is still at the counter, so keep
       // the sale here. It goes out later under the same id, and the server keeps only one.
-      if (code !== "network" && !(status >= 500)) throw e;
+      if (!outage(e)) throw e;
     }
   }
   const local: Sale = {
@@ -287,7 +290,7 @@ export async function flush() {
         queue.value = queue.value.filter((x) => x.id !== q.id);
       } catch (e) {
         const x = e as ApiError;
-        if (x.code === "network" || x.status === 401 || x.status >= 500) break;
+        if (outage(x) || x.status === 401) break;
         queue.value = queue.value.map((y) => (y.id === q.id ? { ...y, error: x.code } : y));
       }
     }
