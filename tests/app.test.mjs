@@ -20,6 +20,10 @@ test("setup cannot run twice, even with the right token", async () => {
   const r = await fetch(`${URL_}/api/enroll/options`, { method: "POST", headers: { Origin: URL_, "Content-Type": "application/json" }, body: JSON.stringify({ kind: "setup", token: SETUP, name: "Eve", store: "Y" }) });
   assert.equal(r.status, 409);
 });
+test("an old setup link leads to sign-in once the shop is set up", async () => {
+  const x = await device(t); await x.goto(`${URL_}/#setup=${SETUP}`);
+  await x.waitForSelector(".finger", { timeout: 10000 }); assert.ok(!x.url().includes("setup")); await x.context().close();
+});
 test("nothing is readable or writable from outside", async () => {
   for (const p of ["products", "sales", "report?from=0&to=1", "people", "audit", "sheet", "backup/sales", "me", "vision"]) assert.equal((await fetch(`${URL_}/api/${p}`)).status, 401, p);
   const cookie = (await owner.context().cookies()).find((c) => c.name === "__Host-nota"); assert.ok(cookie.httpOnly && cookie.secure && cookie.sameSite === "Strict");
