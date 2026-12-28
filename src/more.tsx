@@ -3,10 +3,11 @@ import qrcode from "qrcode-generator";
 import { Download, LockKeyhole, Moon, Printer, ScrollText, Sheet as SheetIcon, Sparkles, Store, Sun, SunMoon, Users, Wallet } from "lucide-preact";
 import { plain, rupiah } from "../shared/money";
 import type { Role, Settings, Shift } from "../shared/types";
+import { Backup } from "./backup";
 import { lang, setLang, t } from "./i18n";
 import { canBle, canSerial, connected, connectPrinter, directPrint, printer, setPrinter } from "./printer";
 import { api, ApiError, codes, explain, hasSession, isOwner, lock, phase, settings, store, toast, user } from "./store";
-import { Btn, Check, Confirm, copyText, Field, fmtTime, Num, Pick, Row, saveFile, setTheme, Sheet, theme } from "./ui";
+import { Btn, Check, Confirm, copyText, Field, fmtTime, Num, Pick, Row, setTheme, Sheet, theme } from "./ui";
 import { ai, disableAi, enableAi, MODEL_MB, progress, refs } from "./vision";
 
 type Part = "drawer" | "shop" | "people" | "sheets" | "printer" | "log" | "backup" | "ai";
@@ -178,17 +179,4 @@ function Log({ close }: { close: () => void }) {
   const get = async (b = 0) => { const { entries } = await api<{ entries: E[] }>("GET", `/api/audit?before=${b}`); set((r) => [...(b ? r : []), ...entries]); setMore(entries.length === 60); };
   useEffect(() => { get().catch(() => {}); }, []);
   return <Sheet title={t("log")} close={close} wide><ul class="moves">{rows.map((e) => <li key={e.id}><div><b>{e.action}</b> {e.detail}<small>{fmtTime(e.at)}, {e.user_name}</small></div></li>)}</ul>{more && rows.length > 0 && <Btn run={() => get(rows[rows.length - 1].id)}>{t("load_more")}</Btn>}</Sheet>;
-}
-
-function Backup({ close }: { close: () => void }) {
-  const [n, setN] = useState(0);
-  return <Sheet title={t("backup")} close={close} foot={<Btn kind="main big" run={async () => {
-    const out: Record<string, unknown> = { app: "nota", made_at: new Date().toISOString() }; let c = 0;
-    for (const table of ["products", "sales", "sale_items", "stock_moves", "shifts", "cash_moves"]) {
-      const all: unknown[] = [];
-      for (let after = 0; ;) { const r = await api<{ rows: unknown[]; next: number | null }>("GET", `/api/backup/${table}?after=${after}`); all.push(...r.rows); setN((c += r.rows.length)); if (!r.next) break; after = r.next; }
-      out[table] = all;
-    }
-    await saveFile(`nota-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(out), "application/json");
-  }}>{t("download")}</Btn>}><p>{t("backup_text")}</p>{n > 0 && <p class="note">{plain(n)}</p>}</Sheet>;
 }

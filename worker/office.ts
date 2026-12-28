@@ -74,16 +74,18 @@ export async function report(c: C) {
   });
 }
 
-// ---- settings, log, backup ----
-export async function saveSettings(c: C) {
-  const b = await body(c.req);
-  const next = {
+// ---- settings, log ----
+export function checkSettings(b: Record<string, unknown>) {
+  return {
     store_name: str(b.store_name, "store_name", 60, 1), store_address: str(b.store_address, "store_address", 160),
     store_phone: str(b.store_phone, "store_phone", 40), receipt_footer: str(b.receipt_footer, "receipt_footer", 160),
     lang: b.lang === "en" ? "en" : "id", tz: int(b.tz, "tz", 7, 9), tax_rate: int(b.tax_rate, "tax_rate", 0, 5000),
     tax_inclusive: b.tax_inclusive === true, allow_negative: b.allow_negative === true,
     cashier_discount: int(b.cashier_discount, "cashier_discount", 0, 100), lock_minutes: int(b.lock_minutes, "lock_minutes", 1, 30),
   };
+}
+export async function saveSettings(c: C) {
+  const next = checkSettings(await body(c.req));
   const old = publicSettings(await settings(c.env)) as Record<string, unknown>;
   const diff = Object.entries(next).filter(([k, v]) => old[k] !== v);
   if (diff.length) await c.env.DB.batch([
@@ -101,24 +103,6 @@ export async function auditLog(c: C) {
   const before = Number(c.url.searchParams.get("before")) || 9e15;
   return json({ entries: (await c.env.DB.prepare("SELECT id,at,user_name,action,detail FROM audit WHERE id<? ORDER BY id DESC LIMIT 60").bind(before).all()).results });
 }
-/** One page at a time, so a large shop still fits the free plan's limits. */
-export async function backup(c: C) {
-  const after = Number(c.url.searchParams.get("after")) || 0, db = c.env.DB;
-  const page = async (sql: string) => (await db.prepare(sql).bind(after).all<Record<string, unknown> & { _n: number }>()).results;
-  const table = c.p.table;
-  if (after === 0 && table === "products") await audit(c.env, c.me.name, "backup").run();
-  let rows;
-  if (table === "products") rows = await page("SELECT id _n,* FROM products WHERE id>? ORDER BY id LIMIT 500");
-  else if (table === "sales") rows = await page("SELECT rowid _n,* FROM sales WHERE rowid>? ORDER BY rowid LIMIT 500");
-  else if (table === "sale_items") rows = await page("SELECT s.rowid _n,i.* FROM (SELECT rowid,id FROM sales WHERE rowid>? ORDER BY rowid LIMIT 200) s JOIN sale_items i ON i.sale_id=s.id ORDER BY s.rowid");
-  else if (table === "stock_moves") rows = await page("SELECT id _n,* FROM stock_moves WHERE id>? ORDER BY id LIMIT 500");
-  else if (table === "shifts") rows = await page("SELECT rowid _n,* FROM shifts WHERE rowid>? ORDER BY rowid LIMIT 500");
-  else if (table === "cash_moves") rows = await page("SELECT rowid _n,* FROM cash_moves WHERE rowid>? ORDER BY rowid LIMIT 500");
-  else throw new Fail(404, "not_found");
-  const next = rows.length ? rows[rows.length - 1]._n : null;
-  return json({ rows: rows.map(({ _n, ...r }) => r), next });
-}
-
 // ---- Google Sheets ----
 export async function sheetStatus(c: C) {
   const s = await settings(c.env);
