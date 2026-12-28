@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { device, SETUP, sleep, start, until, URL_ } from "./helpers.mjs";
 let t, owner, cashier, codes;
@@ -27,6 +28,18 @@ test("nothing is readable or writable from outside", async () => {
   const key = await owner.evaluate(() => sessionStorage.k);
   const evil = await fetch(`${URL_}/api/products`, { method: "POST", headers: { Origin: "https://evil.example", Cookie: `__Host-nota=${cookie.value}`, "X-Nota-Key": key, "Content-Type": "application/json" }, body: "{}" }); assert.equal(evil.status, 403, "other site");
   const h = (await fetch(URL_)).headers; assert.match(h.get("content-security-policy"), /default-src 'none'/); assert.match(h.get("strict-transport-security"), /max-age/);
+});
+test("made-up addresses get the free page and never reach the Worker", async () => {
+  for (const p of ["/api", "/api/v1/users", "/api/graphql", "/api/.env", "/wp-login.php"]) {
+    const r = await fetch(URL_ + p); assert.match(r.headers.get("content-type") ?? "", /text\/html/, p); await r.body.cancel();
+    assert.equal((await fetch(URL_ + p, { method: "POST", headers: { Origin: URL_ } })).status, 405, `POST ${p}`);
+  }
+});
+test("every route in the Worker is let through to it", () => {
+  const list = JSON.parse(/"run_worker_first": (\[[^\]]*\])/.exec(readFileSync("wrangler.jsonc", "utf8"))[1]);
+  const paths = ["/api/live", "/photo/x", ...[...readFileSync("worker/index.ts", "utf8").matchAll(/^ {2}\["[A-Z]+", "([^"]+)"/gm)].map((m) => m[1])];
+  assert.ok(paths.length > 40);
+  for (const p of paths) assert.ok(list.some((x) => (x.endsWith("*") ? p.startsWith(x.slice(0, -1)) : p === x)), `add ${p} to run_worker_first in wrangler.jsonc`);
 });
 test("owner adds products by form and CSV", async () => {
   await owner.click("[data-tab=stock]"); await owner.click(".bar .btn.main");
