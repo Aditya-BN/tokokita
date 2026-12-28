@@ -13,6 +13,7 @@ Cashier web app for one small Indonesian shop. README.md is the user guide.
 
 - `worker/`: API on one Cloudflare Worker. `index.ts` has the route table and the role each route needs.
 - `worker/hub.ts`: Durable Object for live updates and the Google Sheets sync.
+- `worker/backup.ts`: backup and restore. A new column in a table it lists must be added there too.
 - `shared/money.ts`: totals, used by browser and Worker. The Worker's result counts.
 - `src/`: Preact app. `store.ts` holds the offline queue, cart and lock.
 - `migrations/`: D1 schema. `public/ai/`: on-device recognition model.

@@ -152,6 +152,8 @@ export function lock(tellServer = true, ask = false) {
 let lastTouch = Date.now();
 function touch() { lastTouch = Date.now(); sessionStorage.setItem("at", String(lastTouch)); }
 for (const e of ["pointerdown", "keydown", "wheel"]) addEventListener(e, () => { if (Date.now() - lastTouch > 3000 && !idleTooLong()) touch(); }, { passive: true, capture: true });
+/** For work the owner started and is waiting for, such as a long backup. */
+export const stayOpen = () => { if (phase.value === "open") touch(); };
 const idleTooLong = () => Date.now() - lastTouch > settings.value.lock_minutes * 60_000;
 const checkIdle = (ask: boolean) => { if (phase.value === "open" && idleTooLong()) lock(true, ask); };
 setInterval(() => checkIdle(false), 5000);
