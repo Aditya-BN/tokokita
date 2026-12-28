@@ -3,7 +3,9 @@
   "name": "nota-kasir",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-15",
-  "workers_dev": true,
+  // Off: the app has its own domain, and this would be a second door around the domain's firewall. The domain is
+  // attached in Cloudflare and left out of this public file; deploying doesn't detach it.
+  "workers_dev": false,
   // Preview URLs would be extra public doors into the same data.
   "preview_urls": false,
   "assets": {
