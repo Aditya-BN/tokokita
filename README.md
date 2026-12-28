@@ -116,7 +116,7 @@ A three-item sale writes about 50 rows by my count, so the free plan covers arou
 
 ## Updating
 
-An installed app shows **Versi baru siap** when there is a new version. Press **Muat ulang**, or close every window of the app and open it again.
+An installed app downloads a new version in the background and uses it the next time it opens. While the app is open it shows **Versi baru siap**; press **Muat ulang** to switch straight away.
 
 ## Working on the code
 
