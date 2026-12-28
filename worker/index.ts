@@ -57,6 +57,7 @@ const routes: [string, string, Who, Handler][] = [
   ["POST", "/api/people", "fresh", auth.addPerson],
   ["POST", "/api/people/:id/device", "fresh", auth.inviteDevice],
   ["POST", "/api/people/:id/active", "fresh", auth.setActive],
+  ["POST", "/api/people/:id/role", "fresh", auth.setRole],
   ["DELETE", "/api/devices/:id", "fresh", auth.removeDevice],
   ["POST", "/api/recovery", "fresh", auth.newCodes],
   ["GET", "/api/audit", "owner", office.auditLog],

@@ -52,22 +52,34 @@ The copy runs one way, from the app to the sheet. Edits in the sheet don't chang
 
 If a device is lost, sign in on another one with a recovery code, then remove the lost device under **Orang dan perangkat**. The code ends every open session, but the lost device's passkey stays valid until you remove it.
 
+## Owners and cashiers
+
+A cashier sells, prints and runs their own cash drawer. They see only their own sales and no cost prices. An owner can do everything, and a shop can have several.
+
+Under **Lainnya > Orang dan perangkat**, an owner can:
+
+- add a cashier or another owner, who joins through a one-time link
+- press **Jadikan pemilik** to make a cashier an owner, or **Jadikan kasir** for the reverse
+- press **Nonaktifkan** to shut someone out, owners included
+
+All of these ask for a recent fingerprint and are in the activity log. Every owner has the same power, also over the other owners, so add only people you fully trust. Nobody can change their own account, so a shop always keeps at least one owner. Each owner gets their own recovery codes the first time they sign in as an owner.
+
 ## Backup and restore
 
 **Lainnya > Cadangan** saves one file with products, photos, sales, stock, cash drawers, people, settings and the activity log. Keep it private, because it includes cost prices.
 
 Passkeys, recovery codes and the Google Sheets link are not in the file. A stolen or altered file therefore lets nobody in, and restoring an old one can't bring back a device you removed.
 
-**Pulihkan dari berkas**, on the same screen, puts a file back. Only the owner can do it, with a recent fingerprint.
+**Pulihkan dari berkas**, on the same screen, puts a file back. Only an owner can do it, with a recent fingerprint.
 
 - Products, photos, stock, cash drawers and shop settings become what is in the file. Stock and drawer entries made since then are replaced too, so the app first downloads what you have now.
 - Everything is put in place in one step. If the connection drops or the file is damaged, nothing changes.
 - Sales are never lost. If the shop has a sale or a void that isn't in the file, the restore is refused.
-- People and devices already in the shop keep their access. Cashiers found only in the file are added; give each one a new invitation under **Orang dan perangkat**.
+- People and devices already in the shop keep their access. People found only in the file are added as cashiers, even if they were owners; give each one a new invitation under **Orang dan perangkat**, and make them an owner again if needed.
 - Offline sales waiting for the owner's approval are in the file too. Ones already in the shop stay, and so does what the owner decided.
 - The activity log keeps its present entries and gains the ones from the file.
 
-After losing the whole database, set the shop up again as the owner, then restore the file before selling anything.
+After losing the whole database, set the shop up again under the same name as before, then restore the file before selling anything.
 
 In a local test, restoring 4,000 sales of three items with 500 products and 1,000 photos into an empty shop wrote about 73,000 database rows. The free plan allows 100,000 a day, so a shop with more than about 5,000 such sales may not fit in one day's allowance. For a mistake in the last 7 days, D1's own history is the other way back.
 

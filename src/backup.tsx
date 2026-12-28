@@ -62,14 +62,24 @@ function read(text: string): File_ {
   return f;
 }
 
+/** Who the person restoring was in the file, if the shop was set up again since and gave the same owner a new identity. */
+function formerSelf(f: File_, now: File_) {
+  const here = new Set(now.users.map((u) => u.id)), me = user.value!;
+  if (f.users.some((u) => u.id === me.id)) return undefined;
+  const owners = f.users.filter((u) => u.role === "owner"), gone = owners.filter((u) => !here.has(u.id));
+  const low = (s: string) => s.trim().toLowerCase(), named = gone.filter((u) => low(u.name) === low(me.name));
+  return (named.length === 1 ? named[0] : owners.length === 1 ? gone[0] : undefined)?.id;
+}
 async function restore(f: File_, step: (n: number) => void) {
-  // The shop may have been set up again since, which gives the same owner a new identity.
-  const me = user.value!.id, owners = new Set(f.users.filter((u) => u.role === "owner").map((u) => u.id));
-  const mine = (r: Row) => (owners.has(r.user_id) ? { ...r, user_id: me } : r);
+  const now = await collect(() => {}), was = formerSelf(f, now), me = user.value!.id;
+  const mine = (r: Row) => (r.user_id === was ? { ...r, user_id: me } : r);
   const rows: Record<string, Row[]> = {
-    ...Object.fromEntries(TABLES.map((x) => [x, f[x]])), users: f.users.filter((u) => u.role !== "owner"), sales: f.sales.map(mine), held_sales: f.held_sales.map(mine), shifts: f.shifts.map(mine), cash_moves: f.cash_moves.map(mine),
+    ...Object.fromEntries(TABLES.map((x) => [x, f[x]])),
+    // The server keeps people who are already here as they are. A file never makes anyone an owner.
+    users: f.users.filter((u) => u.id !== was).map((u) => ({ ...u, role: "cashier" })),
+    sales: f.sales.map(mine), held_sales: f.held_sales.map(mine), shifts: f.shifts.map(mine), cash_moves: f.cash_moves.map(mine),
   };
-  const now = await collect(() => {}), inFile = new Map(rows.sales.map((s) => [s.id, s.voided_at]));
+  const inFile = new Map(rows.sales.map((s) => [s.id, s.voided_at]));
   if (now.sales.some((s) => !inFile.has(s.id) || inFile.get(s.id) !== s.voided_at)) throw new ApiError("restore_sales", 0); // the server checks this again
   if (now.products.length || now.sales.length) await save(now, "nota-sebelum-dipulihkan");
 
