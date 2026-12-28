@@ -130,6 +130,8 @@ npx wrangler login
 npm run deploy    # builds, applies database changes, goes live
 ```
 
+If the Worker is connected to this repository in Cloudflare (**Settings > Builds**), every merge to `main` goes live by itself. Database changes don't, so apply them before merging: `npx wrangler d1 migrations apply nota --remote`. To go back to an earlier version, use **Deployments** in Cloudflare.
+
 `.dev.vars` needs `APP_SECRET` and `SETUP_TOKEN`, each a long random value. Set `CHROME` if Chrome is not at `/usr/bin/google-chrome`.
 
 Workers AI runs only in Cloudflare's cloud, so the tests use a stand-in for it.
