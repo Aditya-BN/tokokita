@@ -17,7 +17,8 @@
       "/api/products", "/api/products/*", "/api/photos/*", "/api/vision", "/api/vision/*", "/api/read/*",
       "/api/stock", "/api/stock/*", "/api/sales", "/api/sales/*", "/api/shift", "/api/shift/*", "/api/report",
       "/api/settings", "/api/people", "/api/people/*", "/api/devices/*", "/api/recovery", "/api/audit",
-      "/api/backup/*", "/api/sheet", "/api/sheet/*", "/photo/*"
+      "/api/backup", "/api/backup/*", "/api/restore", "/api/restore/*", "/api/held", "/api/held/*",
+      "/api/sheet", "/api/sheet/*", "/photo/*"
     ]
   },
   "d1_databases": [
