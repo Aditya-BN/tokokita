@@ -305,7 +305,11 @@ setInterval(() => { if (queue.value.some((q) => q.user.id === user.value?.id && 
 export const hashToken = () => /^#(setup|join)=([\w-]{8,200})$/.exec(location.hash);
 export async function boot() {
   if (!localStorage.getItem("lang")) lang.value = settings.value.lang; // until someone picks one here, follow the shop
-  const h = hashToken();
+  let h = hashToken();
+  if (h?.[1] === "setup") {
+    // A setup link works once. After that it only opens the app, so nobody fills in a form that must fail.
+    try { if ((await call<{ ready: boolean }>("GET", "/api/status")).ready) { history.replaceState(null, "", "/"); h = null; } } catch { /* the form says what is wrong */ }
+  }
   if (h) { setKey(""); phase.value = h[1] === "setup" ? "setup" : "join"; return; }
   lastTouch = Number(sessionStorage.getItem("at")) || 0;
   if (key && !idleTooLong()) {
