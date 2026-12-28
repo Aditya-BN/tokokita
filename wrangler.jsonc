@@ -10,7 +10,15 @@
     "directory": "dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/photo/*"]
+    // Only these reach the Worker and count toward the 100,000 free requests a day. Anything else, such as a bot trying
+    // /api/v1/users, gets the app's page from the free file server. A new kind of route must be added here.
+    "run_worker_first": [
+      "/api/status", "/api/auth/*", "/api/enroll/*", "/api/me", "/api/live", "/api/live/*",
+      "/api/products", "/api/products/*", "/api/photos/*", "/api/vision", "/api/vision/*", "/api/read/*",
+      "/api/stock", "/api/stock/*", "/api/sales", "/api/sales/*", "/api/shift", "/api/shift/*", "/api/report",
+      "/api/settings", "/api/people", "/api/people/*", "/api/devices/*", "/api/recovery", "/api/audit",
+      "/api/backup/*", "/api/sheet", "/api/sheet/*", "/photo/*"
+    ]
   },
   "d1_databases": [
     { "binding": "DB", "database_name": "nota", "database_id": "07f2d033-b2bd-4e76-8462-546bca0e78db", "migrations_dir": "migrations" }

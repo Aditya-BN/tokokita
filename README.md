@@ -48,6 +48,7 @@ The copy runs one way, from the app to the sheet. Edits in the sheet don't chang
 - The server checks every role, price, discount and stock level. A cashier cannot see cost prices, change stock, void a sale or open reports.
 - Voids, staff changes, settings and backups ask for a new fingerprint if the last one is older than 10 minutes.
 - Voided sales stay on record. The activity log lists every price, stock and staff change.
+- Strangers cannot get in, but they can still use up the 100,000 free requests a day by calling the app's real addresses. Made-up addresses don't count. A limit inside the app cannot stop this, because Cloudflare counts a request before the app sees it. Blocking it earlier needs Cloudflare's firewall, which works only on a domain of your own, not on a `workers.dev` address.
 
 If a device is lost, sign in on another one with a recovery code, then remove the lost device under **Orang dan perangkat**. The code ends every open session, but the lost device's passkey stays valid until you remove it.
 
