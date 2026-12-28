@@ -4,7 +4,7 @@ import {
 } from "@simplewebauthn/server";
 import type { Role } from "../shared/types";
 import {
-  audit, bad, body, cookie, cookies, Fail, hub, json, oneOf, publicSettings, putSetting, sameSecret, seal, settings,
+  audit, bad, body, cookie, cookies, Fail, hub, isConstraint, json, oneOf, publicSettings, putSetting, sameSecret, seal, settings,
   sha, str, token, unb64u, b64u, unseal, uuid, type C, type Env, type Me,
 } from "./lib";
 
@@ -95,11 +95,11 @@ export async function loginVerify(c: C) {
   const p = await takePending(c, "login");
   const { cred, counter } = await checkAssertion(c, p, (await body(c.req)).response as AuthenticationResponseJSON);
   const me: Me = { id: cred.user_id, name: cred.name, role: cred.role };
-  const s = await openSession(c, me, cred.id);
+  const s = await openSession(c, me, cred.id), codes = await firstCodes(c.env, me);
   try {
-    await c.env.DB.batch([await spend(c.env, p.ch, p.exp), markUsed(c.env, cred.id, counter), s.stmt]);
+    await c.env.DB.batch([await spend(c.env, p.ch, p.exp), markUsed(c.env, cred.id, counter), s.stmt, ...(codes ? await saveCodes(c.env, me.id, codes) : [])]);
   } catch (e) { throw spent(e) ? new Fail(400, "expired") : e; }
-  return json(await welcome(c, me, cred.id, s.key), 200, [s.cookie, cookie("nota-c", "", 0)]);
+  return json({ ...(await welcome(c, me, cred.id, s.key)), codes }, 200, [s.cookie, cookie("nota-c", "", 0)]);
 }
 
 export async function reauthOptions(c: C) {
@@ -175,6 +175,9 @@ const saveCodes = async (env: Env, uid: string, codes: string[]) => [
   ...(await Promise.all(codes.map(async (code) =>
     env.DB.prepare("INSERT INTO recovery_codes(code_hash,user_id) VALUES(?,?)").bind(await sha(code.replace(/-/g, "")), uid)))),
 ];
+/** Every owner needs a way back in. Someone who became one later gets their codes at the next sign-in. */
+const firstCodes = async (env: Env, me: Me) =>
+  me.role === "owner" && !(await env.DB.prepare("SELECT 1 AS x FROM recovery_codes WHERE user_id=?").bind(me.id).first()) ? recoveryCodes() : undefined;
 
 export async function enrollVerify(c: C) {
   await limit(c);
@@ -204,6 +207,8 @@ export async function enrollVerify(c: C) {
     const u = await db.prepare("SELECT id,name,role FROM users WHERE id=? AND active=1").bind(uid).first<Me>();
     if (!u) throw new Fail(403, "bad_link");
     me = u;
+    codes = await firstCodes(c.env, me);
+    if (codes) stmts.push(...(await saveCodes(c.env, uid, codes)));
     stmts.push(
       p.kind === "invite"
         ? db.prepare("UPDATE invites SET used_at=?1 WHERE token_hash=?2 AND used_at IS NULL AND expires_at>?1").bind(now, p.th!)
@@ -235,6 +240,28 @@ export async function newCodes(c: C) {
 }
 
 // ---- people and devices ----
+/**
+ * Runs a change to people, but only if whoever asked is still an owner at that very moment. Nobody can change their own
+ * account, so an owner always remains, even when two of them remove each other at the same time: the second one fails.
+ */
+async function asOwner(c: C, stmts: D1PreparedStatement[]) {
+  const still = c.env.DB.prepare("INSERT INTO tx_guard(ok) SELECT 0 WHERE NOT EXISTS(SELECT 1 FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.id_hash=? AND u.role='owner' AND u.active=1)").bind(c.session.idHash);
+  try { await c.env.DB.batch([still, ...stmts]); } catch (e) { throw isConstraint(e, "ok = 1") ? new Fail(401, "locked") : e; }
+}
+/** Ends a person's sessions and every unused invitation for them or made by them. */
+const signOut = (env: Env, uid: string) => [
+  env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(uid),
+  env.DB.prepare("DELETE FROM invites WHERE (user_id=?1 OR created_by=?1) AND used_at IS NULL").bind(uid),
+];
+/** Someone else in the shop. */
+async function other(c: C) {
+  const uid = uuid(c.p.id, "id");
+  if (uid === c.me.id) throw new Fail(409, "own_account");
+  const u = await c.env.DB.prepare("SELECT name, role, active FROM users WHERE id=?").bind(uid).first<{ name: string; role: Role; active: number }>();
+  if (!u) throw new Fail(404, "not_found");
+  return { ...u, id: uid };
+}
+const ROLES = ["owner", "cashier"] as const;
 async function invite(c: C, uid: string) {
   const t = token(24);
   const expires = Date.now() + 24 * 3600_000;
@@ -253,35 +280,46 @@ export async function people(c: C) {
 }
 export async function addPerson(c: C) {
   const b = await body(c.req);
-  const name = str(b.name, "name", 60, 1), id = crypto.randomUUID();
+  const name = str(b.name, "name", 60, 1), role = b.role === undefined ? "cashier" : oneOf(b.role, "role", ROLES), id = crypto.randomUUID();
   const i = await invite(c, id);
-  await c.env.DB.batch([
-    c.env.DB.prepare("INSERT INTO users(id,name,role,created_at) VALUES(?,?,'cashier',?)").bind(id, name, Date.now()),
-    i.stmt, audit(c.env, c.me.name, "staff.add", name),
+  await asOwner(c, [
+    c.env.DB.prepare("INSERT INTO users(id,name,role,created_at) VALUES(?,?,?,?)").bind(id, name, role, Date.now()),
+    i.stmt, audit(c.env, c.me.name, role === "owner" ? "owner.add" : "staff.add", name),
   ]);
   return json(i.out);
 }
 export async function inviteDevice(c: C) {
-  // Cashiers can add a device only through the owner; the owner can do it for anyone.
+  // Cashiers can add a device only through an owner; an owner can do it for anyone.
   const uid = uuid(c.p.id, "id");
   const u = await c.env.DB.prepare("SELECT name FROM users WHERE id=? AND active=1").bind(uid).first<{ name: string }>();
   if (!u) throw new Fail(404, "not_found");
   const i = await invite(c, uid);
-  await c.env.DB.batch([i.stmt, audit(c.env, c.me.name, "device.invite", u.name)]);
+  await asOwner(c, [i.stmt, audit(c.env, c.me.name, "device.invite", u.name)]);
   return json(i.out);
 }
 export async function setActive(c: C) {
-  const uid = uuid(c.p.id, "id"), active = (await body(c.req)).active === true ? 1 : 0;
-  const u = await c.env.DB.prepare("SELECT name, role FROM users WHERE id=?").bind(uid).first<{ name: string; role: Role }>();
-  if (!u) throw new Fail(404, "not_found");
-  if (u.role === "owner") throw new Fail(409, "owner_locked");
-  await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE users SET active=? WHERE id=?").bind(active, uid),
-    c.env.DB.prepare("DELETE FROM sessions WHERE user_id=?").bind(uid),
-    c.env.DB.prepare("DELETE FROM invites WHERE user_id=? AND used_at IS NULL").bind(uid),
-    audit(c.env, c.me.name, active ? "staff.enable" : "staff.disable", u.name),
+  const active = (await body(c.req)).active === true ? 1 : 0, u = await other(c);
+  await asOwner(c, [
+    c.env.DB.prepare("UPDATE users SET active=? WHERE id=?").bind(active, u.id),
+    ...signOut(c.env, u.id),
+    audit(c.env, c.me.name, `${u.role === "owner" ? "owner" : "staff"}.${active ? "enable" : "disable"}`, u.name),
   ]);
-  c.ctx.waitUntil(hub(c.env).kick(uid));
+  c.ctx.waitUntil(hub(c.env).kick(u.id));
+  return json({ ok: true });
+}
+/** Makes a cashier an owner, or the other way round. They sign in again, so their screen fits the new role. */
+export async function setRole(c: C) {
+  const role = oneOf((await body(c.req)).role, "role", ROLES), u = await other(c);
+  if (!u.active) throw new Fail(404, "not_found");
+  if (u.role === role) return json({ ok: true });
+  await asOwner(c, [
+    c.env.DB.prepare("UPDATE users SET role=? WHERE id=?").bind(role, u.id),
+    ...signOut(c.env, u.id),
+    // Cashiers add devices only through an owner, so they keep no codes. A new owner gets theirs at sign-in.
+    c.env.DB.prepare("DELETE FROM recovery_codes WHERE user_id=?").bind(u.id),
+    audit(c.env, c.me.name, role === "owner" ? "owner.promote" : "owner.demote", u.name),
+  ]);
+  c.ctx.waitUntil(hub(c.env).kick(u.id));
   return json({ ok: true });
 }
 export async function removeDevice(c: C) {
@@ -289,7 +327,7 @@ export async function removeDevice(c: C) {
   if (id === c.session.credId) throw new Fail(409, "current_device");
   const d = await c.env.DB.prepare("SELECT c.label, c.user_id, u.name FROM credentials c JOIN users u ON u.id=c.user_id WHERE c.id=?").bind(id).first<{ label: string; user_id: string; name: string }>();
   if (!d) throw new Fail(404, "not_found");
-  await c.env.DB.batch([
+  await asOwner(c, [
     c.env.DB.prepare("DELETE FROM sessions WHERE cred_id=?").bind(id),
     c.env.DB.prepare("DELETE FROM credentials WHERE id=?").bind(id),
     audit(c.env, c.me.name, "device.remove", `${d.name}: ${d.label}`),

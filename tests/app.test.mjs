@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { request } from "node:http";
 import { after, before, test } from "node:test";
 import { device, SETUP, sleep, start, until, URL_ } from "./helpers.mjs";
-let t, owner, cashier, codes;
+let t, owner, cashier, budi, codes;
 const ids = {}, uid = () => crypto.randomUUID();
 const sale = (items, o = {}) => ({ id: uid(), created_at: Date.now(), offline: false, items, discount: { type: "amount", value: 0 }, payment: "cash", note: "", expected: items.reduce((s, i) => s + i.price * i.qty, 0), tendered: 1e6, ...o });
 before(async () => { t = await start(); }, { timeout: 120000 });
@@ -244,6 +245,23 @@ test("sensitive actions ask again after ten minutes", async () => {
 test("disabling a cashier signs them out at once", async () => {
   const { users } = await owner.api("GET", "/api/people"), b = users.find((u) => u.name === "Budi"); await owner.api("POST", `/api/people/${b.id}/active`, { active: false });
   await cashier.waitForSelector(".finger", { timeout: 5000 }); await sleep(1500); assert.equal(await cashier.$(".till"), null);
+});
+test("a cashier can become an owner, and gets recovery codes on signing in again", async () => {
+  budi = (await owner.api("GET", "/api/people")).users.find((u) => u.name === "Budi").id; await owner.api("POST", `/api/people/${budi}/active`, { active: true });
+  assert.equal((await owner.api("POST", `/api/people/${budi}/role`, { role: "owner" })).status, 200);
+  await cashier.click(".finger"); await cashier.waitForSelector(".codes li"); await cashier.click(".btn.main"); await cashier.waitForSelector(".app");
+  assert.equal((await cashier.api("GET", "/api/people")).status, 200);
+});
+test("two owners removing each other at once leaves one, and nobody can remove themselves", async () => {
+  const me = (await owner.api("GET", "/api/people")).users.find((u) => u.name === "Aditya").id, off = (p, id) => p.api("POST", `/api/people/${id}/active`, { active: false });
+  assert.equal((await off(owner, me)).error, "own_account");
+  const { link } = await owner.api("POST", "/api/people", { name: "Sari", role: "owner" }), sari = await device(t); await sari.goto(link); await sari.click(".btn.main"); await sari.waitForSelector(".codes li");
+  const id = (await sari.api("GET", "/api/people")).users.find((u) => u.name === "Sari").id;
+  // Sari's request is let in, but its last byte arrives only after Budi has removed her.
+  const headers = { Origin: URL_, "Content-Type": "application/json", "X-Nota-Key": await sari.evaluate(() => sessionStorage.k), Cookie: (await sari.context().cookies()).map((c) => `${c.name}=${c.value}`).join("; ") };
+  const slow = request(`${URL_}/api/people/${budi}/active`, { method: "POST", headers }), answer = new Promise((ok, no) => slow.on("response", (r) => { r.resume(); ok(r.statusCode); }).on("error", no));
+  slow.write('{"active":false'); await sleep(700); assert.equal((await off(cashier, id)).status, 200); slow.end("}");
+  assert.equal(await answer, 401); assert.equal((await cashier.api("GET", "/api/people")).status, 200, "Budi is still an owner"); await sari.context().close();
 });
 test("a recovery code works once and ends other sessions", async () => {
   const n = await device(t); await n.goto(URL_); await n.click("text=kode pemulihan"); await n.fill("input", codes[0].toLowerCase()); await n.click(".btn.main"); await n.waitForSelector(".till");

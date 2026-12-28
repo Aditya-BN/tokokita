@@ -116,10 +116,11 @@ function Shop({ close }: { close: () => void }) {
 type Device = { id: string; label: string; synced: number; created_at: number; last_used_at: number | null };
 type Person = { id: string; name: string; role: Role; active: number; devices: Device[] };
 function People({ close }: { close: () => void }) {
-  const [d, set] = useState<{ users: Person[]; current: string } | null>(null), [name, setName] = useState("");
-  const [inv, setInv] = useState<{ name: string; link: string } | null>(null), [ask, setAsk] = useState<{ title: string; text: string; yes: string; run: () => unknown } | null>(null);
+  const [d, set] = useState<{ users: Person[]; current: string } | null>(null), [name, setName] = useState(""), [role, setRole] = useState<Role>("cashier"), me = user.value?.id;
+  const [inv, setInv] = useState<{ name: string; link: string } | null>(null), [ask, setAsk] = useState<{ title: string; text: string; yes: string; danger?: boolean; run: () => unknown } | null>(null);
   const get = () => api<{ users: Person[]; current: string }>("GET", "/api/people").then(set);
   useEffect(() => { get().catch((e) => { toast(explain(e), { bad: true }); close(); }); }, []);
+  const change = (u: Person, to: Role) => setAsk({ title: t(to === "owner" ? "make_owner" : "make_cashier"), text: t(to === "owner" ? "make_owner_q" : "make_cashier_q", { name: u.name }), yes: t(to === "owner" ? "make_owner" : "make_cashier"), danger: to === "cashier", run: async () => { await api("POST", `/api/people/${u.id}/role`, { role: to }); await get(); } });
   if (inv) {
     const q = qrcode(0, "M"); q.addData(inv.link); q.make();
     const n = q.getModuleCount(); let path = "";
@@ -131,14 +132,17 @@ function People({ close }: { close: () => void }) {
     <Sheet title={t("people")} close={close} wide>
       {!d ? <p class="hint">{t("loading")}</p> : d.users.map((u) => (
         <section key={u.id} class={`person ${u.active ? "" : "off"}`}>
-          <header><h3>{u.name}</h3><small>{u.role === "owner" ? t("owner") : u.active ? t("cashier") : t("disabled")}</small>
+          <header><h3>{u.name}</h3><small>{t(u.role)}{!u.active && `, ${t("disabled").toLowerCase()}`}</small>
             {!!u.active && <Btn run={async () => setInv({ name: u.name, ...(await api<{ link: string }>("POST", `/api/people/${u.id}/device`)) })}>{t("add_device")}</Btn>}
-            {u.role !== "owner" && <Btn kind="quiet" run={async () => { await api("POST", `/api/people/${u.id}/active`, { active: !u.active }); await get(); }}>{u.active ? t("disable") : t("enable")}</Btn>}</header>
-          {u.devices.length ? <ul>{u.devices.map((x) => <li key={x.id}><span>{x.label}<small>{x.id === d.current ? t("this_one") : t("last_used", { time: x.last_used_at ? fmtTime(x.last_used_at) : t("never") })}</small></span>{x.id !== d.current && <button class="btn quiet" type="button" onClick={() => setAsk({ title: t("remove"), text: t("remove_q", { name: x.label }), yes: t("remove"), run: async () => { await api("DELETE", `/api/devices/${encodeURIComponent(x.id)}`); await get(); } })}>{t("remove")}</button>}</li>)}</ul> : <p class="hint">{t("no_device")}</p>}
+            {!!u.active && u.id !== me && <button class="btn quiet" type="button" onClick={() => change(u, u.role === "owner" ? "cashier" : "owner")}>{t(u.role === "owner" ? "make_cashier" : "make_owner")}</button>}
+            {u.id !== me && <Btn kind="quiet" run={async () => { await api("POST", `/api/people/${u.id}/active`, { active: !u.active }); await get(); }}>{u.active ? t("disable") : t("enable")}</Btn>}</header>
+          {u.devices.length ? <ul>{u.devices.map((x) => <li key={x.id}><span>{x.label}<small>{x.id === d.current ? t("this_one") : t("last_used", { time: x.last_used_at ? fmtTime(x.last_used_at) : t("never") })}</small></span>{x.id !== d.current && <button class="btn quiet" type="button" onClick={() => setAsk({ title: t("remove"), text: t("remove_q", { name: x.label }), yes: t("remove"), danger: true, run: async () => { await api("DELETE", `/api/devices/${encodeURIComponent(x.id)}`); await get(); } })}>{t("remove")}</button>}</li>)}</ul> : <p class="hint">{t("no_device")}</p>}
         </section>))}
-      <form class="join" onSubmit={(e) => e.preventDefault()}><input placeholder={t("cashier_name")} aria-label={t("cashier_name")} value={name} maxLength={60} onInput={(e) => setName(e.currentTarget.value)} /><Btn kind="main" disabled={!name.trim()} run={async () => { const r = await api<{ link: string }>("POST", "/api/people", { name }); setInv({ name, link: r.link }); setName(""); }}>{t("add_cashier")}</Btn></form>
-      <button class="btn quiet" type="button" onClick={() => setAsk({ title: t("new_codes"), text: t("new_codes_q"), yes: t("new_codes"), run: async () => { codes.value = (await api<{ codes: string[] }>("POST", "/api/recovery")).codes; phase.value = "codes"; } })}>{t("new_codes")}</button>
-      {ask && <Confirm {...ask} danger close={() => setAsk(null)} />}
+      <Pick label={t("add_person")} value={role} set={setRole} options={[["cashier", t("cashier")], ["owner", t("owner")]]} />
+      {role === "owner" && <p class="note warn">{t("owner_warn")}</p>}
+      <form class="join" onSubmit={(e) => e.preventDefault()}><input placeholder={t("name")} aria-label={t("name")} value={name} maxLength={60} onInput={(e) => setName(e.currentTarget.value)} /><Btn kind="main" disabled={!name.trim()} run={async () => { const r = await api<{ link: string }>("POST", "/api/people", { name, role }); setInv({ name, link: r.link }); setName(""); setRole("cashier"); }}>{t(role === "owner" ? "add_owner" : "add_cashier")}</Btn></form>
+      <button class="btn quiet" type="button" onClick={() => setAsk({ title: t("new_codes"), text: t("new_codes_q"), yes: t("new_codes"), danger: true, run: async () => { codes.value = (await api<{ codes: string[] }>("POST", "/api/recovery")).codes; phase.value = "codes"; } })}>{t("new_codes")}</button>
+      {ask && <Confirm {...ask} close={() => setAsk(null)} />}
     </Sheet>
   );
 }

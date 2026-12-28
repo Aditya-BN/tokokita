@@ -61,7 +61,7 @@ function heldData(text: string, id: unknown) {
 function clean(table: Table, row: unknown): unknown[] {
   if (!row || typeof row !== "object") throw new Fail(400, "bad_file");
   const r = row as Record<string, unknown>, no = () => new Fail(400, "bad_file", { field: table });
-  // A file can add cashiers but never an owner.
+  // A file can add cashiers but never an owner. The app sends other owners as cashiers, for an owner to promote.
   if (table === "users" && (r.role !== "cashier" || uuid(r.id, "id") !== r.id)) throw no();
   if (table === "product_photos" && !/^[\w-]{24}$/.test(String(r.key))) throw no();
   return Object.entries(TABLES[table]).map(([k, kind]) => {
