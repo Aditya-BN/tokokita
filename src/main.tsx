@@ -41,8 +41,15 @@ function Shell() {
     </div>
   );
 }
+/** A version downloaded earlier takes over now, before anyone signs in. The page then reloads by itself. */
+async function takeUpdate() {
+  const sw = navigator.serviceWorker;
+  if (!sw?.controller) return;
+  const waiting = (await sw.getRegistration().catch(() => undefined))?.waiting;
+  if (waiting) { waiting.postMessage("update-if-alone"); await new Promise((r) => setTimeout(r, 2000)); }
+}
 function App() {
-  useEffect(() => { boot(); }, []);
+  useEffect(() => { takeUpdate().then(boot); }, []);
   const p = phase.value;
   return <>{p === "loading" ? <main class="front" aria-busy="true" /> : p === "setup" ? <Setup /> : p === "join" ? <Join /> : p === "recover" ? <Recover /> : p === "locked" ? <Lock /> : p === "codes" ? <Codes /> : <Shell />}<Toasts /></>;
 }
@@ -55,6 +62,8 @@ if ("serviceWorker" in navigator && !import.meta.env.DEV) {
     ready(reg.waiting);
     reg.addEventListener("updatefound", () => { const w = reg.installing; w?.addEventListener("statechange", () => w.state === "installed" && ready(w)); });
     setInterval(() => reg.update().catch(() => {}), 3600_000);
+    // Phones pause that timer in the background, so look again whenever the app comes back.
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update().catch(() => {}); });
   }).catch(() => {});
   let had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (had) location.reload(); had = true; });

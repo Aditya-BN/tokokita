@@ -201,7 +201,7 @@ summary { cursor: pointer; color: var(--brand); font-weight: 600; padding: .4rem
 .toasts { position: fixed; inset: auto 0 calc(6.25rem + var(--safe-b)); margin: 0 auto; height: auto; width: max-content; max-width: calc(100vw - 1.5rem); border: 0; padding: 0; background: none; overflow: visible; display: grid; gap: .5rem; justify-items: center; pointer-events: none; } .toasts:not(:popover-open) { display: none; }
 .toasts > div { pointer-events: auto; background: var(--ink); color: var(--bg); padding: .75rem 1.1rem; border-radius: 1rem; display: flex; gap: 1rem; align-items: center; box-shadow: var(--over); font-weight: 550; } .toasts .bad { background: var(--red); color: #fff; } :root[data-theme="dark"] .toasts .bad { color: #2b0706; } .toasts button { font-weight: 750; text-decoration: underline; padding: .3rem; }
 
-@media (max-width: 699px) { .wide-only, .wide-text { display: none !important; } .app:has(.peek) .toasts { inset-block-end: 11rem; } }
+@media (max-width: 699px) { .wide-only, .wide-text { display: none !important; } :root:has(.peek) .toasts { bottom: calc(10rem + var(--safe-b)); } }
 @media (min-width: 700px) {
   dialog.sheet { margin: auto; border-radius: 1.75rem; } .cols { grid-template-columns: 1fr 1fr; } .figures { grid-template-columns: repeat(4, 1fr); }
   .tiles { grid-template-columns: repeat(auto-fill, minmax(8.75rem, 1fr)); gap: .8rem; } .tile .n { font-size: .9375rem; } .tile .p { font-size: 1.0625rem; } .page { padding: 1.5rem 1.75rem 3rem; } .only-phone { display: none !important; }
