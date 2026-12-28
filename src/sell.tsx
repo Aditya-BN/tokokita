@@ -15,7 +15,7 @@ import { Btn, Empty, Field, fmtTime, Num, Pick, Row, Sheet, Thumb } from "./ui";
 export const cameraOpen = signal(false);
 
 export function Sell() {
-  const [q, setQ] = useState(""), [cat, setCat] = useState(""), [open, setOpen] = useState(false), [paying, setPaying] = useState(false), [create, setCreate] = useState<{ barcode?: string; photo?: boolean } | null>(null);
+  const [q, setQ] = useState(""), [cat, setCat] = useState(""), [open, setOpen] = useState(false), [paying, setPaying] = useState(false), [heldOpen, setHeldOpen] = useState(false), [create, setCreate] = useState<{ barcode?: string; photo?: boolean } | null>(null);
   const live = products.value.filter((p) => !p.archived);
   const cats = useMemo(() => [...new Set(live.map((p) => p.category).filter(Boolean))].sort(), [products.value]);
   const needle = q.trim().toLowerCase();
@@ -55,11 +55,17 @@ export function Sell() {
           : <div class="tiles">{shown.slice(0, 240).map((p) => <Tile key={p.id} p={p} />)}</div>}
       </section>
 
-      <aside class={`nota-wrap ${open ? "open" : ""}`} onClick={(e) => { if (e.target === e.currentTarget) setOpen(false); }}><Nota pay={() => setPaying(true)} close={() => setOpen(false)} /></aside>
+      <aside class={`nota-wrap ${open ? "open" : ""}`} onClick={(e) => { if (e.target === e.currentTarget) setOpen(false); }}><Nota pay={() => setPaying(true)} close={() => setOpen(false)} showHeld={() => setHeldOpen(true)} /></aside>
       {count > 0 && !open && (
         <div class="peek"><button type="button" class="peek-open" onClick={() => setOpen(true)}><span class="count">{plain(count)}</span><span><small>{t("open_nota")}</small><b>{rupiah(sums.value.total)}</b></span></button>
           <button type="button" class="peek-pay" onClick={() => setPaying(true)}>{t("pay")}</button></div>
       )}
+      {!count && held.value.length > 0 && !open && (
+        // On a phone an empty nota stays closed, so held ones need a way in of their own.
+        <div class="peek"><button type="button" class="peek-open" onClick={() => setHeldOpen(true)}><span class="count">{held.value.length}</span><span><b>{t("held")}</b></span></button></div>
+      )}
+      {heldOpen && <Sheet title={t("held")} close={() => setHeldOpen(false)}><ul class="menu">{held.value.map((h, i) => (
+        <Row key={h.at} icon={Pause} title={fmtTime(h.at, false)} text={h.lines.map((l) => byId.value.get(l.id)?.name).filter(Boolean).join(", ")} on={() => { resume(i); setHeldOpen(false); setOpen(true); }} />))}</ul></Sheet>}
       {cameraOpen.value && <Camera mode="sell" title={t("sell")} onCode={(c) => { found(c); }} onProduct={(p) => add(p.id)} close={() => (cameraOpen.value = false)} done={() => { cameraOpen.value = false; setPaying(true); }} />}
       {paying && <Pay close={(sold) => { setPaying(false); if (sold) setOpen(false); }} />}
       {create && <ProductForm {...create} close={() => setCreate(null)} />}
@@ -100,15 +106,15 @@ function Tile({ p }: { p: Product }) {
   );
 }
 
-function Nota({ pay, close }: { pay: () => void; close: () => void }) {
-  const [disc, setDisc] = useState(false), [list, setList] = useState(false);
+function Nota({ pay, close, showHeld }: { pay: () => void; close: () => void; showHeld: () => void }) {
+  const [disc, setDisc] = useState(false);
   const s = sums.value, ls = lines.value, g = settings.value;
   return (
     <div class="nota">
       <header>
         <button class="round only-phone" type="button" aria-label={t("back")} onClick={close}><ChevronDown size={24} /></button>
         <h2>{t("nota")}</h2>
-        {held.value.length > 0 && <button class="chip" type="button" onClick={() => setList(true)}><Pause size={16} />{held.value.length}<span class="sr">{t("held")}</span></button>}
+        {held.value.length > 0 && <button class="chip" type="button" onClick={showHeld}><Pause size={16} />{held.value.length}<span class="sr">{t("held")}</span></button>}
         {ls.length > 0 && <button class="round" type="button" aria-label={t("clear")} onClick={clearWithUndo}><Trash2 size={20} /></button>}
       </header>
       <div class="lines">
@@ -128,8 +134,6 @@ function Nota({ pay, close }: { pay: () => void; close: () => void }) {
         <button class="btn main big" type="button" disabled={!ls.length} onClick={pay}>{t("pay")}<kbd>F4</kbd></button>
       </footer>
       {disc && <DiscountForm close={() => setDisc(false)} />}
-      {list && <Sheet title={t("held")} close={() => setList(false)}><ul class="menu">{held.value.map((h, i) => (
-        <Row key={h.at} icon={Pause} title={fmtTime(h.at, false)} text={h.lines.map((l) => byId.value.get(l.id)?.name).filter(Boolean).join(", ")} on={() => { resume(i); setList(false); }} />))}</ul></Sheet>}
     </div>
   );
 }

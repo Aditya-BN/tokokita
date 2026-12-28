@@ -158,6 +158,11 @@ test("goods in from one delivery is all or nothing, and safe to send twice", asy
   assert.deepEqual(t.sql("SELECT p.name FROM products p WHERE p.stock<>COALESCE((SELECT SUM(qty) FROM stock_moves WHERE product_id=p.id),0)"), []);
   await until(() => t.google.rows(910003).some((r) => r?.[0] === "Aqua 600ml" && r[5] === 48), 9000, "sheet");
 });
+test("on a phone, a held nota can be resumed while the cart is empty", async () => {
+  await cashier.tap(".tile >> text=Roti"); await cashier.tap(".peek-open"); await cashier.tap(".nota footer .chip >> text=Tahan"); await cashier.tap(".nota .only-phone");
+  await cashier.tap(".peek >> text=Nota ditahan"); await cashier.tap("dialog .menu button"); await cashier.waitForSelector(".nota .lines li >> text=Roti");
+  assert.equal(await cashier.evaluate(() => JSON.parse(localStorage.held).length), 0); await cashier.tap(".nota .step button >> nth=0"); await cashier.tap(".nota .only-phone"); await cashier.waitForSelector(".peek", { state: "detached" });
+});
 test("selling carries on without internet and syncs later, flagged when something differs", async () => {
   await cashier.evaluate(() => navigator.serviceWorker.ready); await cashier.context().setOffline(true); await cashier.waitForSelector(".strip");
   await cashier.tap(".tile >> text=Roti"); await cashier.tap(".peek-pay"); for (const k of ["1", "0", "000"]) await cashier.tap(`.pad button[aria-label="${k}"]`); assert.match(await cashier.textContent(".change"), /4\.000/); await cashier.tap("dialog footer .main"); await cashier.waitForSelector(".paper");
