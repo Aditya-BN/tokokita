@@ -1,0 +1,105 @@
+# Nota Kasir
+
+A till for a small Indonesian shop, installable on Android, Windows and iPhone.
+
+## Fill the shop
+
+An empty shop offers four ways to add products, and they can be mixed.
+
+- **Foto barang** photographs one package. Name and category are filled in; you add the price and stock.
+- **Foto nota pembelian** photographs a supplier's receipt. Products, quantities and costs appear as a list. Check every line, then save them all at once.
+- **Impor daftar** reads a CSV file.
+- **Ketik sendiri** is the plain form.
+
+Later deliveries use the same receipt photo under **Stok > Dari nota**.
+
+## Selling with the camera
+
+**Pindai** opens the camera. A barcode adds the product straight away. For goods without a barcode, turn on **Kenali barang tanpa barcode** once on each device. That downloads about 39 MB. The camera then shows its best guesses with name and price, and the cashier taps the right one. Nothing is added from a guess alone.
+
+It compares what it sees with the photos in **Stok**, so a product needs at least one photo. Four photos from different sides work best. In a test with 81 kinds of supermarket goods, many of them lookalikes, the right product came first about two times in three and was among the first three nearly nine times in ten.
+
+Recognition runs on the device and works offline. Reading a package or a receipt needs internet: the photo goes to Cloudflare Workers AI, in the same Cloudflare account. The app doesn't keep receipt photos. Product photos are stored in the shop's database and open from a long random address without signing in.
+
+## Connect Google Sheets
+
+A small script inside your own spreadsheet receives the data. There is no Google Cloud project, key file or cost. Use a laptop, because the script editor is awkward on a phone.
+
+1. In the app, open **Lainnya > Google Sheets** and press **Salin skrip**.
+2. Open your spreadsheet and choose **Extensions > Apps Script**. Clear the editor, paste the script and save.
+3. Next to **Services**, press **+**, choose **Google Sheets API**, then **Add**.
+4. Press **Deploy > New deployment** and pick the type **Web app**. Set **Execute as** to **Me** and **Who has access** to **Anyone**, then press **Deploy**.
+5. Allow access. Google warns that the app isn't verified, because the script is your own. Choose **Advanced**, then **Go to (project name)**.
+6. Copy the web app URL, which ends in `/exec`. Paste it into the app and press **Hubungkan**.
+
+"Anyone" means Google lets the request reach the script. The script then ignores every request that isn't signed with the key inside it. Don't share the script's text, and be careful whom you make an Editor of the spreadsheet, because editors can open the script and read the key.
+
+If you ever change the script, choose **Deploy > Manage deployments > Edit > New version**. Saving alone doesn't update the live copy.
+
+The app creates four tabs: Penjualan, Barang Terjual, Stok and Riwayat Stok. Changes usually arrive within a few seconds of each sale.
+
+The copy runs one way, from the app to the sheet. Edits in the sheet don't change stock or prices, and the next sale can overwrite cells in the Stok tab. Keep your own formulas in a separate tab. If rows in the app's tabs get sorted or deleted, press **Tulis ulang semua** in the app.
+
+## Security
+
+- There are no passwords. Each person signs in with a passkey, checked by the device's fingerprint, face or PIN.
+- Opening the app always asks again. A session needs a cookie that scripts cannot read and a key that exists only in the open window.
+- The app locks after 5 idle minutes. Change this under **Lainnya > Toko**.
+- The server checks every role, price, discount and stock level. A cashier cannot see cost prices, change stock, void a sale or open reports.
+- Voids, staff changes, settings and backups ask for a new fingerprint if the last one is older than 10 minutes.
+- Voided sales stay on record. The activity log lists every price, stock and staff change.
+
+If a device is lost, sign in on another one with a recovery code, then remove the lost device under **Orang dan perangkat**. The code ends every open session, but the lost device's passkey stays valid until you remove it.
+
+## Selling without internet
+
+An open or already registered device keeps selling offline. Sales wait on that device and are sent when the connection returns. If a price or stock level changed in the meantime, the sale is kept and marked **Perlu dicek** for the owner. Clearing the browser's data before the sales are sent loses them.
+
+## Printing
+
+- **Normal print dialog** works everywhere and cuts the page to the receipt's length, 58 or 80 mm.
+- **Direct Bluetooth** works in Chrome on Android and Windows with printers that support Bluetooth Low Energy.
+- **Direct USB/COM** works in Chrome and Edge on Windows with printers that appear as a COM port.
+
+The two direct options use standard ESC/POS commands. They have not been tried on a real printer.
+
+## Limits
+
+- Package and receipt reading makes mistakes, mostly with blurred or handwritten text. It never fills in a barcode.
+- Quantities are whole numbers. Goods sold by weight need a product per pack size.
+- A void cancels the whole sale. There are no partial returns.
+- QRIS and transfer are recorded by hand. The app does not check that the money arrived.
+- Passkeys belong to the web address. If you move the app to another domain, everyone has to register again.
+
+## What runs where
+
+| Part | Cloudflare service | Free limit |
+|---|---|---|
+| API and app files | Workers | 100,000 API requests a day |
+| Shop data | D1, Asia-Pacific region | 500 MB, 100,000 rows written a day |
+| Live updates and Sheets sync | Durable Object `Hub` | 100,000 requests a day |
+| Reading packages and receipts | Workers AI | 10,000 neurons a day; the app stops at 250 photos |
+
+A three-item sale writes about 50 rows by my count, so the free plan covers around 2,000 such sales a day. These limits are shared with the other Workers in the same account. If one is reached, Cloudflare refuses requests until 07.00 WIB and does not charge. Tills that are already open keep recording sales when the database or the internet is unavailable. Known bug: at the daily request limit the sale may fail to save, so turn the device's internet off and finish it offline. D1 also keeps restorable history for 7 days on the free plan.
+
+## Updating
+
+An installed app shows **Versi baru siap** when there is a new version. Press **Muat ulang**, or close every window of the app and open it again.
+
+## Working on the code
+
+Needs Node 22.
+
+```
+npm install
+npm run dev       # local copy at http://localhost:8787, reads .dev.vars
+npm test          # browser tests; needs Chrome and ffmpeg
+npx wrangler login
+npm run deploy    # builds, applies database changes, goes live
+```
+
+`.dev.vars` needs `APP_SECRET` and `SETUP_TOKEN`, each a long random value. Set `CHROME` if Chrome is not at `/usr/bin/google-chrome`.
+
+Workers AI runs only in Cloudflare's cloud, so the tests use a stand-in for it.
+
+`worker/` is the API, `src/` the app, `shared/` the money rules both use, `migrations/` the database. `public/ai/` holds the recognition model, DINOv2-small by Meta (Apache 2.0), converted to ONNX and 8-bit, and ONNX Runtime Web by Microsoft (MIT). Their licences are in `licenses/`.

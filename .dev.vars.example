@@ -1,0 +1,3 @@
+# Copy to .dev.vars for local work. Any long random values will do; never commit the real file.
+APP_SECRET=
+SETUP_TOKEN=
