@@ -10,7 +10,7 @@ export type Product = {
   id: number; name: string; barcode: string; category: string; price: number; cost?: number;
   stock: number; min_stock: number; track_stock: number; archived: number; photo: string | null; sold: number;
 };
-export type SaleItem = { line: number; product_id: number; name: string; barcode: string; price: number; qty: number; total: number; cost?: number };
+export type SaleItem = { line: number; product_id: number; name: string; barcode: string; price: number; qty: number; total: number; cost?: number; shop_price?: number };
 export type Sale = {
   id: string; number: string; user_name: string; created_at: number; qty: number; subtotal: number;
   discount: number; tax: number; tax_rate: number; tax_inclusive: number; total: number; payment: Payment;

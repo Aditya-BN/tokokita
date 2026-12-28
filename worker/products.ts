@@ -51,6 +51,7 @@ export async function update(c: C) {
   if (old.archived !== archived) changed.push(archived ? "archived" : "restored");
   try {
     await c.env.DB.batch([
+      c.env.DB.prepare("INSERT INTO product_prices(product_id,price,until) SELECT id,price,? FROM products WHERE id=? AND price<>?").bind(Date.now(), id, f.price),
       c.env.DB.prepare("UPDATE products SET name=?,barcode=?,category=?,price=?,cost=?,min_stock=?,track_stock=?,archived=?,updated_at=? WHERE id=?")
         .bind(f.name, f.barcode, f.category, f.price, f.cost, f.min_stock, f.track_stock, archived, Date.now(), id),
       audit(c.env, c.me.name, "product.edit", `${old.name}: ${changed.join(", ") || "-"}`),
@@ -83,6 +84,7 @@ export async function importRows(c: C) {
       db.prepare(`INSERT INTO products(name,barcode,category,price,cost,stock,min_stock,track_stock,created_at,updated_at)
         SELECT value->>'name',value->>'barcode',value->>'category',value->>'price',value->>'cost',value->>'stock',value->>'min_stock',value->>'track_stock',?1,?1 FROM json_each(?2)`).bind(now, JSON.stringify(fresh)),
       db.prepare("INSERT INTO stock_moves(product_id,type,qty,balance,ref,user_name,created_at) SELECT id,'initial',stock,stock,?1,?2,?3 FROM products WHERE id>?4 AND created_at=?3 AND stock<>0").bind(ref, c.me.name, now, maxId),
+      db.prepare("INSERT INTO product_prices(product_id,price,until) SELECT p.id,p.price,?1 FROM products p JOIN json_each(?2) j ON p.barcode=j.value->>'barcode' WHERE p.archived=0 AND p.price<>j.value->>'price'").bind(now, JSON.stringify(old)),
       db.prepare(`UPDATE products SET name=j.name,category=j.category,price=j.price,cost=j.cost,min_stock=j.min_stock,updated_at=?1
         FROM (SELECT value->>'barcode' barcode,value->>'name' name,value->>'category' category,value->>'price' price,value->>'cost' cost,value->>'min_stock' min_stock FROM json_each(?2)) j
         WHERE products.barcode=j.barcode AND products.archived=0`).bind(now, JSON.stringify(old)),

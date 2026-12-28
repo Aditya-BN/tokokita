@@ -1,5 +1,6 @@
 import type { Role } from "../shared/types";
 import * as auth from "./auth";
+import * as backup from "./backup";
 import { Fail, hub, json, seal, unseal, type C, type Env, type Me } from "./lib";
 import * as office from "./office";
 import * as products from "./products";
@@ -41,6 +42,9 @@ const routes: [string, string, Who, Handler][] = [
   ["GET", "/api/sales", "any", sales.list],
   ["GET", "/api/sales/:id", "any", sales.get],
   ["POST", "/api/sales/:id/void", "fresh", sales.cancel],
+  ["GET", "/api/held", "any", sales.heldList],
+  ["POST", "/api/held/:id/approve", "fresh", sales.heldApprove],
+  ["POST", "/api/held/:id/reject", "fresh", sales.heldReject],
 
   ["GET", "/api/shift", "any", office.shift],
   ["POST", "/api/shift/open", "any", office.shiftOpen],
@@ -56,7 +60,11 @@ const routes: [string, string, Who, Handler][] = [
   ["DELETE", "/api/devices/:id", "fresh", auth.removeDevice],
   ["POST", "/api/recovery", "fresh", auth.newCodes],
   ["GET", "/api/audit", "owner", office.auditLog],
-  ["GET", "/api/backup/:table", "fresh", office.backup],
+  ["POST", "/api/backup/stamp", "fresh", backup.begin],
+  ["GET", "/api/backup/stamp", "fresh", backup.check],
+  ["GET", "/api/backup/:table", "fresh", backup.page],
+  ["POST", "/api/restore/:job/:n", "fresh", backup.part],
+  ["POST", "/api/restore/:job", "fresh", backup.finish],
   ["GET", "/api/sheet", "owner", office.sheetStatus],
   ["POST", "/api/sheet", "fresh", office.sheetConnect],
   ["POST", "/api/sheet/script", "fresh", office.sheetScript],
@@ -115,9 +123,11 @@ export default {
     ctx.waitUntil(Promise.all([
       env.DB.batch([
         env.DB.prepare("DELETE FROM sessions WHERE expires_at<?").bind(now),
+        env.DB.prepare("DELETE FROM product_prices WHERE until<?").bind(now - sales.OLD_PRICE),
         env.DB.prepare("DELETE FROM used_challenges WHERE expires_at<?").bind(now),
         env.DB.prepare("DELETE FROM counters WHERE name LIKE 'ai:%' AND name<?").bind(`ai:${new Date(now - 3 * 86400_000).toISOString().slice(0, 10)}`),
         env.DB.prepare("DELETE FROM invites WHERE expires_at<?").bind(now - 7 * 86400_000),
+        env.DB.prepare("DELETE FROM restore_chunks WHERE created_at<?").bind(now - 86400_000),
       ]),
       hub(env).wake(false),
     ]));

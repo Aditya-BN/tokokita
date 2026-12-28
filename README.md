@@ -46,14 +46,34 @@ The copy runs one way, from the app to the sheet. Edits in the sheet don't chang
 - Opening the app always asks again. A session needs a cookie that scripts cannot read and a key that exists only in the open window.
 - The app locks after 5 idle minutes. Change this under **Lainnya > Toko**.
 - The server checks every role, price, discount and stock level. A cashier cannot see cost prices, change stock, void a sale or open reports.
-- Voids, staff changes, settings and backups ask for a new fingerprint if the last one is older than 10 minutes.
+- Voids, staff changes, settings, backups and restores ask for a new fingerprint if the last one is older than 10 minutes.
 - Voided sales stay on record. The activity log lists every price, stock and staff change.
+- Strangers cannot get in, but they can still use up the 100,000 free requests a day by calling the app's real addresses. Made-up addresses don't count. A limit inside the app cannot stop this, because Cloudflare counts a request before the app sees it. Blocking it earlier needs Cloudflare's firewall, which works only on a domain of your own, not on a `workers.dev` address.
 
 If a device is lost, sign in on another one with a recovery code, then remove the lost device under **Orang dan perangkat**. The code ends every open session, but the lost device's passkey stays valid until you remove it.
 
+## Backup and restore
+
+**Lainnya > Cadangan** saves one file with products, photos, sales, stock, cash drawers, people, settings and the activity log. Keep it private, because it includes cost prices.
+
+Passkeys, recovery codes and the Google Sheets link are not in the file. A stolen or altered file therefore lets nobody in, and restoring an old one can't bring back a device you removed.
+
+**Pulihkan dari berkas**, on the same screen, puts a file back. Only the owner can do it, with a recent fingerprint.
+
+- Products, photos, stock, cash drawers and shop settings become what is in the file. Stock and drawer entries made since then are replaced too, so the app first downloads what you have now.
+- Everything is put in place in one step. If the connection drops or the file is damaged, nothing changes.
+- Sales are never lost. If the shop has a sale or a void that isn't in the file, the restore is refused.
+- People and devices already in the shop keep their access. Cashiers found only in the file are added; give each one a new invitation under **Orang dan perangkat**.
+- Offline sales waiting for the owner's approval are in the file too. Ones already in the shop stay, and so does what the owner decided.
+- The activity log keeps its present entries and gains the ones from the file.
+
+After losing the whole database, set the shop up again as the owner, then restore the file before selling anything.
+
+In a local test, restoring 4,000 sales of three items with 500 products and 1,000 photos into an empty shop wrote about 73,000 database rows. The free plan allows 100,000 a day, so a shop with more than about 5,000 such sales may not fit in one day's allowance. For a mistake in the last 7 days, D1's own history is the other way back.
+
 ## Selling without internet
 
-An open or already registered device keeps selling offline. Sales wait on that device and are sent when the connection returns. If a price or stock level changed in the meantime, the sale is kept and marked **Perlu dicek** for the owner. Clearing the browser's data before the sales are sent loses them.
+An open or already registered device keeps selling offline. Sales wait on that device and are sent when the connection returns. If a price or stock level changed in the meantime, the sale is kept and marked **Perlu dicek** for the owner. If a cashier's sale has a price the shop didn't use in the last 7 days, or a discount above the cashier limit, it waits under **Penjualan** and counts in no report, stock or drawer until the owner approves it. Clearing the browser's data before the sales are sent loses them.
 
 ## Printing
 
@@ -80,7 +100,7 @@ The two direct options use standard ESC/POS commands. They have not been tried o
 | Live updates and Sheets sync | Durable Object `Hub` | 100,000 requests a day |
 | Reading packages and receipts | Workers AI | 10,000 neurons a day; the app stops at 250 photos |
 
-A three-item sale writes about 50 rows by my count, so the free plan covers around 2,000 such sales a day. These limits are shared with the other Workers in the same account. If one is reached, Cloudflare refuses requests until 07.00 WIB and does not charge. Tills that are already open keep recording sales when the database or the internet is unavailable. Known bug: at the daily request limit the sale may fail to save, so turn the device's internet off and finish it offline. D1 also keeps restorable history for 7 days on the free plan.
+A three-item sale writes about 50 rows by my count, so the free plan covers around 2,000 such sales a day. These limits are shared with the other Workers in the same account. If one is reached, Cloudflare refuses requests until 07.00 WIB and does not charge. Tills that are already open keep recording sales when the database, the internet or the daily request limit gets in the way, and send them later. A till that locks meanwhile can still be unlocked for selling; press **Masuk** on it afterwards to send the sales. D1 also keeps restorable history for 7 days on the free plan.
 
 ## Updating
 

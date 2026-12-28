@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { device, SETUP, sleep, start, until, URL_ } from "./helpers.mjs";
 let t, owner, cashier, codes;
@@ -20,6 +21,10 @@ test("setup cannot run twice, even with the right token", async () => {
   const r = await fetch(`${URL_}/api/enroll/options`, { method: "POST", headers: { Origin: URL_, "Content-Type": "application/json" }, body: JSON.stringify({ kind: "setup", token: SETUP, name: "Eve", store: "Y" }) });
   assert.equal(r.status, 409);
 });
+test("an old setup link leads to sign-in once the shop is set up", async () => {
+  const x = await device(t); await x.goto(`${URL_}/#setup=${SETUP}`);
+  await x.waitForSelector(".finger", { timeout: 10000 }); assert.ok(!x.url().includes("setup")); await x.context().close();
+});
 test("nothing is readable or writable from outside", async () => {
   for (const p of ["products", "sales", "report?from=0&to=1", "people", "audit", "sheet", "backup/sales", "me", "vision"]) assert.equal((await fetch(`${URL_}/api/${p}`)).status, 401, p);
   const cookie = (await owner.context().cookies()).find((c) => c.name === "__Host-nota"); assert.ok(cookie.httpOnly && cookie.secure && cookie.sameSite === "Strict");
@@ -27,6 +32,18 @@ test("nothing is readable or writable from outside", async () => {
   const key = await owner.evaluate(() => sessionStorage.k);
   const evil = await fetch(`${URL_}/api/products`, { method: "POST", headers: { Origin: "https://evil.example", Cookie: `__Host-nota=${cookie.value}`, "X-Nota-Key": key, "Content-Type": "application/json" }, body: "{}" }); assert.equal(evil.status, 403, "other site");
   const h = (await fetch(URL_)).headers; assert.match(h.get("content-security-policy"), /default-src 'none'/); assert.match(h.get("strict-transport-security"), /max-age/);
+});
+test("made-up addresses get the free page and never reach the Worker", async () => {
+  for (const p of ["/api", "/api/v1/users", "/api/graphql", "/api/.env", "/wp-login.php"]) {
+    const r = await fetch(URL_ + p); assert.match(r.headers.get("content-type") ?? "", /text\/html/, p); await r.body.cancel();
+    assert.equal((await fetch(URL_ + p, { method: "POST", headers: { Origin: URL_ } })).status, 405, `POST ${p}`);
+  }
+});
+test("every route in the Worker is let through to it", () => {
+  const list = JSON.parse(/"run_worker_first": (\[[^\]]*\])/.exec(readFileSync("wrangler.jsonc", "utf8"))[1]);
+  const paths = ["/api/live", "/photo/x", ...[...readFileSync("worker/index.ts", "utf8").matchAll(/^ {2}\["[A-Z]+", "([^"]+)"/gm)].map((m) => m[1])];
+  assert.ok(paths.length > 40);
+  for (const p of paths) assert.ok(list.some((x) => (x.endsWith("*") ? p.startsWith(x.slice(0, -1)) : p === x)), `add ${p} to run_worker_first in wrangler.jsonc`);
 });
 test("owner adds products by form and CSV", async () => {
   await owner.click("[data-tab=stock]"); await owner.click(".bar .btn.main");
@@ -52,7 +69,7 @@ test("a cashier joins through a one-time link and sees no cost prices", async ()
 });
 test("a cashier cannot reach any owner function", async () => {
   const p = ids.Roti;
-  for (const [m, u, b] of [["POST", "/api/products", {}], ["PUT", `/api/products/${p}`, {}], ["POST", "/api/products/import", {}], ["POST", "/api/stock", {}], ["GET", "/api/stock/moves"], ["GET", `/api/products/${p}/photos`], ["POST", `/api/products/${p}/photos`, {}], ["DELETE", "/api/photos/abcdefghijkl"], ["PUT", "/api/photos/abcdefghijkl/vec", {}], ["POST", "/api/vision/learn", {}], ["POST", "/api/read/product", {}], ["POST", "/api/read/receipt", {}], ["POST", "/api/stock/delivery", {}], ["GET", "/api/report?from=0&to=1"], ["PUT", "/api/settings", {}], ["GET", "/api/people"], ["POST", "/api/people", {}], ["POST", `/api/people/${uid()}/device`], ["POST", `/api/people/${uid()}/active`], ["DELETE", "/api/devices/x"], ["POST", "/api/recovery"], ["GET", "/api/audit"], ["GET", "/api/backup/sales"], ["GET", "/api/sheet"], ["POST", "/api/sheet", {}], ["POST", "/api/sheet/script"], ["POST", "/api/sheet/rebuild"], ["DELETE", "/api/sheet"], ["POST", `/api/sales/${uid()}/void`, {}]])
+  for (const [m, u, b] of [["POST", "/api/products", {}], ["PUT", `/api/products/${p}`, {}], ["POST", "/api/products/import", {}], ["POST", "/api/stock", {}], ["GET", "/api/stock/moves"], ["GET", `/api/products/${p}/photos`], ["POST", `/api/products/${p}/photos`, {}], ["DELETE", "/api/photos/abcdefghijkl"], ["PUT", "/api/photos/abcdefghijkl/vec", {}], ["POST", "/api/vision/learn", {}], ["POST", "/api/read/product", {}], ["POST", "/api/read/receipt", {}], ["POST", "/api/stock/delivery", {}], ["GET", "/api/report?from=0&to=1"], ["PUT", "/api/settings", {}], ["GET", "/api/people"], ["POST", "/api/people", {}], ["POST", `/api/people/${uid()}/device`], ["POST", `/api/people/${uid()}/active`], ["DELETE", "/api/devices/x"], ["POST", "/api/recovery"], ["GET", "/api/audit"], ["GET", "/api/backup/sales"], ["GET", "/api/backup/stamp"], ["POST", "/api/backup/stamp"], ["POST", `/api/restore/${uid()}/0`, {}], ["POST", `/api/restore/${uid()}`, {}], ["GET", "/api/sheet"], ["POST", "/api/sheet", {}], ["POST", "/api/sheet/script"], ["POST", "/api/sheet/rebuild"], ["DELETE", "/api/sheet"], ["POST", `/api/sales/${uid()}/void`, {}], ["POST", `/api/held/${uid()}/approve`], ["POST", `/api/held/${uid()}/reject`]])
     assert.equal((await cashier.api(m, u, b)).status, 403, `${m} ${u}`);
 });
 test("Google Sheets connects through the pasted script, and explains each setup mistake", async () => {
@@ -158,6 +175,11 @@ test("goods in from one delivery is all or nothing, and safe to send twice", asy
   assert.deepEqual(t.sql("SELECT p.name FROM products p WHERE p.stock<>COALESCE((SELECT SUM(qty) FROM stock_moves WHERE product_id=p.id),0)"), []);
   await until(() => t.google.rows(910003).some((r) => r?.[0] === "Aqua 600ml" && r[5] === 48), 9000, "sheet");
 });
+test("on a phone, a held nota can be resumed while the cart is empty", async () => {
+  await cashier.tap(".tile >> text=Roti"); await cashier.tap(".peek-open"); await cashier.tap(".nota footer .chip >> text=Tahan"); await cashier.tap(".nota .only-phone");
+  await cashier.tap(".peek >> text=Nota ditahan"); await cashier.tap("dialog .menu button"); await cashier.waitForSelector(".nota .lines li >> text=Roti");
+  assert.equal(await cashier.evaluate(() => JSON.parse(localStorage.held).length), 0); await cashier.tap(".nota .step button >> nth=0"); await cashier.tap(".nota .only-phone"); await cashier.waitForSelector(".peek", { state: "detached" });
+});
 test("selling carries on without internet and syncs later, flagged when something differs", async () => {
   await cashier.evaluate(() => navigator.serviceWorker.ready); await cashier.context().setOffline(true); await cashier.waitForSelector(".strip");
   await cashier.tap(".tile >> text=Roti"); await cashier.tap(".peek-pay"); for (const k of ["1", "0", "000"]) await cashier.tap(`.pad button[aria-label="${k}"]`); assert.match(await cashier.textContent(".change"), /4\.000/); await cashier.tap("dialog footer .main"); await cashier.waitForSelector(".paper");
@@ -174,10 +196,46 @@ test("a server failure keeps the sale on the device and sends it later", async (
   assert.equal(await cashier.evaluate(() => JSON.parse(localStorage.queue).length), 1); await cashier.unroute("**/api/sales");
   await cashier.tap("[data-tab=sales]"); await cashier.tap(".unsent .btn"); await cashier.waitForFunction(() => localStorage.queue === "[]", null, { timeout: 8000 }); assert.equal(t.sql("SELECT COUNT(*) n FROM sales")[0].n, n + 1);
 });
+// Cloudflare's daily limit answers with its own page, and a Wi-Fi sign-in page can even answer 200. Neither came from the app.
+for (const status of [429, 200]) test(`a ${status} page that isn't the app's own answer keeps the sale on the device and sends it later`, async () => {
+  const waiting = () => cashier.evaluate(() => JSON.parse(localStorage.queue)), n = t.sql("SELECT COUNT(*) n FROM sales")[0].n;
+  await cashier.route("**/api/sales", (r) => (r.request().method() === "POST" ? r.fulfill({ status, contentType: "text/html", body: "<!doctype html><title>Error 1027</title>" }) : r.continue()));
+  await cashier.tap("[data-tab=sell]"); await cashier.tap(".tile >> text=Roti"); await cashier.tap(".peek-open"); await cashier.tap(".nota .btn.main"); await cashier.tap("text=QRIS"); await cashier.tap("dialog footer .main");
+  await cashier.waitForSelector(".paper", { timeout: 5000 }); await cashier.tap("dialog footer .main"); assert.equal((await waiting()).length, 1);
+  // Sending while the page is still in the way must neither drop the sale nor mark it as refused.
+  await cashier.tap("[data-tab=sales]"); const listed = cashier.waitForResponse("**/api/products"); await cashier.tap(".unsent .btn"); await listed;
+  const q = await waiting(); assert.equal(q.length, 1); assert.equal(q[0].error, undefined);
+  await cashier.unroute("**/api/sales"); await cashier.tap(".unsent .btn"); await cashier.waitForFunction(() => localStorage.queue === "[]", null, { timeout: 8000 }); assert.equal(t.sql("SELECT COUNT(*) n FROM sales")[0].n, n + 1);
+});
+test("an invented offline price or discount waits for the owner and counts only once approved", async () => {
+  const p = ids.Roti, price = 7000, send = (o, x = {}) => { const s = sale([{ id: p, qty: 1, price: 1, ...o }], { offline: true, ...x }); return cashier.api("POST", "/api/sales", s).then((r) => ({ ...r, s })); };
+  const state = () => t.sql(`SELECT (SELECT COUNT(*) FROM sales) n,(SELECT stock FROM products WHERE id=${p}) stock,(SELECT COUNT(*) FROM held_sales WHERE decided_at IS NULL) held`)[0], a = state();
+  const fake = await send({}); assert.equal(fake.status, 200); assert.equal(fake.held, true); assert.equal((await cashier.api("POST", "/api/sales", fake.s)).held, true, "sent twice");
+  assert.equal((await owner.api("POST", "/api/sales", fake.s)).status, 409); assert.deepEqual(state(), { ...a, held: 1 });
+  // Roti was 6000 until a moment ago, so a till that was offline may still say so. Eight days later it may not.
+  assert.ok((await send({ price: 6000 })).sale.number); t.sql(`UPDATE product_prices SET until=until-8*86400000 WHERE product_id=${p}`); const stale = await send({ price: 6000 }); assert.equal(stale.held, true);
+  const cut = await send({ price }, { discount: { type: "amount", value: 6999 }, expected: 1 }); assert.equal(cut.held, true);
+  const mine = (await cashier.api("GET", "/api/held")).sales; assert.equal(mine.length, 3); assert.ok(!JSON.stringify(mine).includes("cost"));
+  await owner.click("[data-tab=sales]"); await owner.click(".held .cell >> text=Rp6.000"); assert.match(await owner.textContent("dialog"), /harga toko Rp7\.000/); await owner.click("dialog footer .main"); await owner.waitForSelector("dialog", { state: "detached" });
+  assert.deepEqual(state(), { n: a.n + 2, stock: a.stock - 2, held: 2 }); assert.deepEqual(t.sql(`SELECT user_name,total,offline,flags FROM sales WHERE id='${stale.s.id}'`), [{ user_name: "Budi", total: 6000, offline: 1, flags: "price" }]);
+  assert.equal((await owner.api("POST", `/api/held/${fake.s.id}/reject`)).status, 200); assert.equal((await owner.api("POST", `/api/held/${fake.s.id}/approve`)).error, "held_done"); assert.equal((await cashier.api("POST", "/api/sales", fake.s)).held, true);
+  const both = await Promise.all([1, 2].map(() => owner.api("POST", `/api/held/${cut.s.id}/approve`))); assert.deepEqual(both.map((x) => x.sale?.total), [1, 1]);
+  assert.deepEqual(state(), { n: a.n + 3, stock: a.stock - 3, held: 0 }); assert.equal(t.sql("SELECT COUNT(*) n FROM held_sales")[0].n, 3, "nothing is deleted");
+  assert.deepEqual(t.sql("SELECT p.name FROM products p WHERE p.stock<>COALESCE((SELECT SUM(qty) FROM stock_moves WHERE product_id=p.id),0)"), []); await owner.waitForSelector(".held", { state: "detached", timeout: 5000 });
+});
 test("the app locks, and opening it asks for the fingerprint by itself", async () => {
   await owner.evaluate(() => sessionStorage.clear()); await owner.reload(); await owner.waitForSelector(".till", { timeout: 8000 });
   await owner.verified(false); await owner.evaluate(() => sessionStorage.clear()); await owner.reload(); await owner.waitForSelector(".finger:not([disabled])"); await sleep(800); assert.equal(await owner.$(".till"), null, "a failed fingerprint stays out");
   await owner.verified(true); await owner.click(".finger"); await owner.waitForSelector(".till");
+});
+test("a till that locks at the daily limit unlocks offline, sells, and sends after a real sign-in", async () => {
+  const limit = (r) => r.fulfill({ status: 429, contentType: "text/html", body: "<!doctype html><title>Error 1027</title>" }), n = t.sql("SELECT COUNT(*) n FROM sales")[0].n;
+  await owner.evaluate(() => { sessionStorage.clear(); }); await owner.route("**/api/**", limit); await owner.reload();
+  await owner.waitForSelector(".till", { timeout: 8000 }); await owner.waitForSelector(".strip button");
+  await owner.click(".tile >> text=Roti"); await owner.keyboard.press("F4"); await owner.click("text=QRIS"); await owner.click("dialog footer .main"); await owner.waitForSelector(".paper", { timeout: 5000 }); await owner.click("dialog footer .main");
+  // Signing in while the limit lasts says so and leaves the open till alone.
+  await owner.click(".strip button"); await owner.waitForSelector(".toasts .bad"); assert.ok(await owner.$(".till")); assert.equal(await owner.evaluate(() => JSON.parse(localStorage.queue).length), 1);
+  await owner.unroute("**/api/**", limit); await owner.click(".strip button"); await owner.waitForFunction(() => localStorage.queue === "[]", null, { timeout: 8000 }); assert.equal(t.sql("SELECT COUNT(*) n FROM sales")[0].n, n + 1);
 });
 test("sensitive actions ask again after ten minutes", async () => {
   t.sql("UPDATE sessions SET auth_at=auth_at-700000"); assert.equal((await owner.api("POST", "/api/recovery")).error, "confirm_again");

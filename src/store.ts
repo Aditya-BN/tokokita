@@ -41,6 +41,8 @@ export function toast(text: string, opt: Omit<Toast, "id" | "text"> = {}) {
 export class ApiError extends Error {
   constructor(public code: string, public status: number, public data: Record<string, unknown> = {}) { super(code); }
 }
+/** No answer, or the server is out: nothing was refused, so the same request can go again later. */
+const outage = (e: unknown) => e instanceof ApiError && (e.code === "network" || e.status >= 500);
 export function explain(e: unknown): string {
   if (!(e instanceof ApiError)) { console.error(e); return t("e_server"); }
   const items = (e.data.items as { name: string; stock?: number }[] | undefined)?.map((i) => (i.stock === undefined ? i.name : `${i.name} (${i.stock})`)).join(", ");
@@ -61,8 +63,11 @@ async function call<T>(method: string, path: string, data?: unknown, wait = 20_0
       body: method === "GET" ? undefined : JSON.stringify(data ?? {}),
     });
   } catch { throw new ApiError("network", 0); }
-  const j = (await r.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!r.ok) throw new ApiError(String(j.error ?? "server"), r.status, j);
+  const j = (await r.json().catch(() => null)) as Record<string, unknown> | null;
+  // The app always answers with a JSON object, and names the error when it refuses. Anything else, such as Cloudflare's
+  // page at the daily limit or a Wi-Fi sign-in page, never came from the app, so whatever its status, the server is out.
+  if (!j || typeof j !== "object" || (!r.ok && typeof j.error !== "string")) throw new ApiError("server", 503);
+  if (!r.ok) throw new ApiError(String(j.error), r.status, j);
   return j as T;
 }
 export async function api<T = Record<string, unknown>>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, data?: unknown, wait?: number): Promise<T> {
@@ -95,14 +100,15 @@ export function opened() {
 }
 export async function unlock() {
   if (!online.value) return unlockOffline();
+  // No answer, or the server is out or over its daily limit: a locked till still has to sell, so let the device check the person.
+  // An open till has nothing to gain from that, so there the reason is shown instead.
+  const offlineIfOut = (e: unknown) => { if (outage(e) && phase.value !== "open" && load("last", null)) return unlockOffline(); throw e; };
   let o;
-  try { o = await call<any>("POST", "/api/auth/options"); } catch (e) {
-    if ((e as ApiError).code === "network" && load("last", null)) return unlockOffline();
-    throw e;
-  }
-  let response;
+  try { o = await call<any>("POST", "/api/auth/options"); } catch (e) { return offlineIfOut(e); }
+  let response, w: Welcome;
   try { response = await startAuthentication({ optionsJSON: o }); } catch (e) { throw passkeyError(e); }
-  enter(await call<Welcome>("POST", "/api/auth/verify", { response }));
+  try { w = await call<Welcome>("POST", "/api/auth/verify", { response }); } catch (e) { return offlineIfOut(e); }
+  enter(w);
 }
 /** Without internet the device itself checks the person. That opens selling only; the server still wants a real sign-in later. */
 async function unlockOffline() {
@@ -146,6 +152,8 @@ export function lock(tellServer = true, ask = false) {
 let lastTouch = Date.now();
 function touch() { lastTouch = Date.now(); sessionStorage.setItem("at", String(lastTouch)); }
 for (const e of ["pointerdown", "keydown", "wheel"]) addEventListener(e, () => { if (Date.now() - lastTouch > 3000 && !idleTooLong()) touch(); }, { passive: true, capture: true });
+/** For work the owner started and is waiting for, such as a long backup. */
+export const stayOpen = () => { if (phase.value === "open") touch(); };
 const idleTooLong = () => Date.now() - lastTouch > settings.value.lock_minutes * 60_000;
 const checkIdle = (ask: boolean) => { if (phase.value === "open" && idleTooLong()) lock(true, ask); };
 setInterval(() => checkIdle(false), 5000);
@@ -250,11 +258,11 @@ export async function sell(payment: Payment, tendered: number, note: string): Pr
       const { sale } = await api<{ sale: Sale }>("POST", "/api/sales", input);
       clearCart(); return { sale, offline: false };
     } catch (e) {
-      const { code, status } = e as ApiError;
+      const { code } = e as ApiError;
       if (code === "price_changed" || code === "out_of_stock" || code === "product_gone") await refreshProducts().catch(() => {});
       // No answer, or the server is down or over its daily limit: the customer is still at the counter, so keep
       // the sale here. It goes out later under the same id, and the server keeps only one.
-      if (code !== "network" && !(status >= 500)) throw e;
+      if (!outage(e)) throw e;
     }
   }
   const local: Sale = {
@@ -280,11 +288,12 @@ export async function flush() {
     for (const q of queue.value.filter((x) => x.user.id === user.value?.id)) {
       const { user: _u, local: _l, error: _e, ...input } = q;
       try {
-        await api("POST", "/api/sales", input);
+        const { held } = await api<{ held?: boolean }>("POST", "/api/sales", input);
+        if (held) toast(t("held_sent"), { bad: true });
         queue.value = queue.value.filter((x) => x.id !== q.id);
       } catch (e) {
         const x = e as ApiError;
-        if (x.code === "network" || x.status === 401 || x.status >= 500) break;
+        if (outage(x) || x.status === 401) break;
         queue.value = queue.value.map((y) => (y.id === q.id ? { ...y, error: x.code } : y));
       }
     }
@@ -298,7 +307,11 @@ setInterval(() => { if (queue.value.some((q) => q.user.id === user.value?.id && 
 export const hashToken = () => /^#(setup|join)=([\w-]{8,200})$/.exec(location.hash);
 export async function boot() {
   if (!localStorage.getItem("lang")) lang.value = settings.value.lang; // until someone picks one here, follow the shop
-  const h = hashToken();
+  let h = hashToken();
+  if (h?.[1] === "setup") {
+    // A setup link works once. After that it only opens the app, so nobody fills in a form that must fail.
+    try { if ((await call<{ ready: boolean }>("GET", "/api/status")).ready) { history.replaceState(null, "", "/"); h = null; } } catch { /* the form says what is wrong */ }
+  }
   if (h) { setKey(""); phase.value = h[1] === "setup" ? "setup" : "join"; return; }
   lastTouch = Number(sessionStorage.getItem("at")) || 0;
   if (key && !idleTooLong()) {

@@ -12,12 +12,32 @@ export function Sales() {
   return (
     <div class="page">
       <div class="bar"><h1>{t("sales")}</h1>{isOwner.value && <Pick label={t("sales")} value={tab} set={setTab} options={[["summary", t("summary")], ["receipts", t("receipts")]]} />}</div>
+      <Held />
       {tab === "summary" && isOwner.value ? <Summary /> : <Receipts />}
     </div>
   );
 }
 
 export const flagText = (f: string) => f.split(",").filter(Boolean).map((x) => t(`f_${x}` as Key)).join(", ");
+
+/** Offline sales with a price or discount the shop didn't allow. They count nowhere until the owner decides. */
+function Held() {
+  const [rows, set] = useState<Sale[]>([]), [open, setOpen] = useState<Sale | null>(null);
+  useEffect(() => { if (hasSession.value) api<{ sales: Sale[] }>("GET", "/api/held").then((r) => set(r.sales)).catch(() => {}); else set([]); }, [tick.value, hasSession.value]);
+  const decide = async (what: "approve" | "reject") => {
+    try { await api("POST", `/api/held/${open!.id}/${what}`); setOpen(null); } finally { tick.value = { ...tick.value, sale: tick.value.sale + 1 }; }
+  };
+  return <>
+    {rows.length > 0 && <section class="unsent held"><header><h2>{t("held_title")}</h2></header>
+      <ul class="goods">{rows.map((s) => <li key={s.id}><button type="button" class="cell" onClick={() => setOpen(s)}><span class="who"><b>{rupiah(s.total)}</b><small>{fmtTime(s.created_at)}, {s.user_name}, {flagText(s.flags)}</small></span><ChevronRight size={20} /></button></li>)}</ul></section>}
+    {open && <Sheet title={t("held_title")} close={() => setOpen(null)} foot={isOwner.value && <><Btn kind="danger" run={() => decide("reject")}>{t("held_no")}</Btn><Btn kind="main grow" run={() => decide("approve")}>{t("held_yes")}</Btn></>}>
+      <p class="note warn"><b>{open.user_name}, {fmtTime(open.created_at)}:</b> {flagText(open.flags)}</p>
+      <table class="grid"><tbody>{open.items!.map((i) => <tr key={i.line}><td>{i.name}<small>{plain(i.qty)} x {rupiah(i.price)}{i.shop_price !== i.price && `, ${t("held_shop", { price: rupiah(i.shop_price!) })}`}</small></td><td class="r"><b>{rupiah(i.total)}</b></td></tr>)}
+        {open.discount > 0 && <tr><td>{t("discount")}</td><td class="r">-{rupiah(open.discount)}</td></tr>}
+        <tr><td><b>{t("total")}</b><small>{t(open.payment)}</small></td><td class="r"><b>{rupiah(open.total)}</b></td></tr></tbody></table>
+      <p>{t(isOwner.value ? "held_text" : "held_wait")}</p></Sheet>}
+  </>;
+}
 
 function Receipts() {
   const [r, setR] = useState<Range>("today"), [q, setQ] = useState(""), [rows, set] = useState<Sale[] | null>(null), [err, setErr] = useState("");
