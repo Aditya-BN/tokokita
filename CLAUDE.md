@@ -7,7 +7,7 @@ Cashier web app for one small Indonesian shop. README.md is the user guide.
 - `npm install`
 - `npm test`: browser tests against a local copy. Needs Chrome and ffmpeg; set `CHROME` if it isn't at `/usr/bin/google-chrome`.
 - `npm run dev`: local copy at http://localhost:8787. Copy `.dev.vars.example` to `.dev.vars` first.
-- Merging to `main` builds and releases by itself (Cloudflare Workers Builds), so every merge changes the live shop. Merge only when the owner says so.
+- Merging to `main` builds and releases by itself (Cloudflare Workers Builds), so every merge changes the live shop. The owner wants finished, tested changes merged without being asked each time. Still ask before changing the live database or anything that could cost money.
 - That release does not apply D1 migrations. Ask the owner, then run them before merging: `npx wrangler d1 migrations apply nota --remote`.
 - `npm run deploy`: the same release by hand, migrations included. Ask the owner first.
 
