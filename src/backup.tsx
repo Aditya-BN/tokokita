@@ -7,7 +7,7 @@ import { api, ApiError, refreshProducts, settings, stayOpen, store, toast, user 
 import { Btn, fmtTime, saveFile, Sheet } from "./ui";
 
 type Row = Record<string, any>;
-const TEXT = ["users", "products", "sales", "sale_items", "stock_moves", "shifts", "cash_moves", "audit"] as const;
+const TEXT = ["users", "products", "sales", "sale_items", "held_sales", "stock_moves", "shifts", "cash_moves", "audit"] as const;
 const TABLES = [...TEXT, "product_photos"] as const;
 type File_ = Record<(typeof TABLES)[number], Row[]> & { app: "nota"; format: 2; made_at: string; settings: Settings };
 
@@ -67,7 +67,7 @@ async function restore(f: File_, step: (n: number) => void) {
   const me = user.value!.id, owners = new Set(f.users.filter((u) => u.role === "owner").map((u) => u.id));
   const mine = (r: Row) => (owners.has(r.user_id) ? { ...r, user_id: me } : r);
   const rows: Record<string, Row[]> = {
-    ...Object.fromEntries(TABLES.map((x) => [x, f[x]])), users: f.users.filter((u) => u.role !== "owner"), sales: f.sales.map(mine), shifts: f.shifts.map(mine), cash_moves: f.cash_moves.map(mine),
+    ...Object.fromEntries(TABLES.map((x) => [x, f[x]])), users: f.users.filter((u) => u.role !== "owner"), sales: f.sales.map(mine), held_sales: f.held_sales.map(mine), shifts: f.shifts.map(mine), cash_moves: f.cash_moves.map(mine),
   };
   const now = await collect(() => {}), inFile = new Map(rows.sales.map((s) => [s.id, s.voided_at]));
   if (now.sales.some((s) => !inFile.has(s.id) || inFile.get(s.id) !== s.voided_at)) throw new ApiError("restore_sales", 0); // the server checks this again
@@ -93,7 +93,7 @@ async function restore(f: File_, step: (n: number) => void) {
   await refreshProducts();
 }
 /** Roughly how many rows the database will count as written, indexes included. The free plan allows 100,000 a day. */
-const writes = (f: File_) => f.sales.length * 6 + f.sale_items.length + f.stock_moves.length * 3 + f.products.length * 3 + f.product_photos.length * 3 + f.shifts.length * 3 + f.cash_moves.length * 3 + f.audit.length;
+const writes = (f: File_) => f.sales.length * 6 + f.sale_items.length + f.held_sales.length * 3 + f.stock_moves.length * 3 + f.products.length * 3 + f.product_photos.length * 3 + f.shifts.length * 3 + f.cash_moves.length * 3 + f.audit.length;
 
 export function Backup({ close }: { close: () => void }) {
   const [n, setN] = useState(0), [busy, setBusy] = useState(false), [f, setF] = useState<File_ | null>(null);

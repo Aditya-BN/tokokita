@@ -64,6 +64,7 @@ Passkeys, recovery codes and the Google Sheets link are not in the file. A stole
 - Everything is put in place in one step. If the connection drops or the file is damaged, nothing changes.
 - Sales are never lost. If the shop has a sale or a void that isn't in the file, the restore is refused.
 - People and devices already in the shop keep their access. Cashiers found only in the file are added; give each one a new invitation under **Orang dan perangkat**.
+- Offline sales waiting for the owner's approval are in the file too. Ones already in the shop stay, and so does what the owner decided.
 - The activity log keeps its present entries and gains the ones from the file.
 
 After losing the whole database, set the shop up again as the owner, then restore the file before selling anything.

@@ -3,7 +3,7 @@ import { checkSettings } from "./office";
 import { startRebuild } from "./sheets";
 
 /**
- * What a backup holds. "t" is text, "i" a whole number, "b" a JPEG as hex, and "?" may be empty.
+ * What a backup holds. "t" is text, "i" a whole number, "b" a JPEG as hex, "j" a waiting offline sale as JSON, and "?" may be empty.
  * A new column in one of these tables must be added here too; a test compares this list with the database.
  *
  * Passkeys and recovery codes are left out on purpose. Without them, nobody can use a stolen or altered file to get in,
@@ -14,6 +14,7 @@ const TABLES = {
   products: { id: "i", name: "t", barcode: "t", category: "t", price: "i", cost: "i", stock: "i", min_stock: "i", track_stock: "i", archived: "i", created_at: "i", updated_at: "i", photo: "t?", sold: "i", ref: "t?" },
   sales: { id: "t", number: "t", user_id: "t", user_name: "t", shift_id: "t?", created_at: "i", recorded_at: "i", qty: "i", subtotal: "i", discount: "i", tax: "i", tax_rate: "i", tax_inclusive: "i", total: "i", payment: "t", tendered: "i", change_due: "i", note: "t", offline: "i", flags: "t", voided_at: "i?", voided_by: "t?", void_reason: "t?" },
   sale_items: { sale_id: "t", line: "i", product_id: "i", name: "t", barcode: "t", price: "i", cost: "i", qty: "i", total: "i" },
+  held_sales: { id: "t", user_id: "t", user_name: "t", shift_id: "t?", created_at: "i", received_at: "i", total: "i", flags: "t", data: "j", decided_at: "i?", decided_by: "t?", decision: "t?" },
   stock_moves: { id: "i", product_id: "i", type: "t", qty: "i", balance: "i", note: "t", ref: "t", user_name: "t", created_at: "i" },
   shifts: { id: "t", user_id: "t", user_name: "t", opened_at: "i", opening_cash: "i", closed_at: "i?", counted_cash: "i?", expected_cash: "i?", note: "t" },
   cash_moves: { id: "t", shift_id: "t", amount: "i", note: "t", user_id: "t", created_at: "i" },
@@ -26,7 +27,7 @@ const cols = (t: Table) => Object.keys(TABLES[t]);
 
 // ---- making a backup ----
 /** Changes whenever anything in a backup may have changed, so the app can tell that its pages belong together. */
-const stamp = (c: C) => c.env.DB.prepare("SELECT (SELECT COALESCE(MAX(rowid),0) FROM sales)||'-'||(SELECT COALESCE(MAX(id),0) FROM stock_moves)||'-'||(SELECT COALESCE(MAX(id),0) FROM audit) s").first<{ s: string }>();
+const stamp = (c: C) => c.env.DB.prepare("SELECT (SELECT COALESCE(MAX(rowid),0) FROM sales)||'-'||(SELECT COALESCE(MAX(rowid),0) FROM held_sales)||'-'||(SELECT COALESCE(MAX(id),0) FROM stock_moves)||'-'||(SELECT COALESCE(MAX(id),0) FROM audit) s").first<{ s: string }>();
 export async function begin(c: C) {
   await audit(c.env, c.me.name, "backup").run();
   return check(c);
@@ -39,7 +40,7 @@ export async function page(c: C) {
   if (c.p.table === "settings") return json({ rows: [publicSettings(await settings(c.env))], next: null });
   const table = NAMES.find((x) => x === c.p.table);
   if (!table) throw new Fail(404, "not_found");
-  const list = cols(table).map((k) => (TABLES[table] as Record<string, string>)[k][0] === "b" ? `iif(${k} IS NULL,NULL,hex(${k})) ${k}` : k), size = table === "product_photos" ? 5 : 500;
+  const list = cols(table).map((k) => (TABLES[table] as Record<string, string>)[k][0] === "b" ? `iif(${k} IS NULL,NULL,hex(${k})) ${k}` : k), size = table === "product_photos" ? 5 : table === "held_sales" ? 50 : 500;
   const { results } = await db.prepare(table === "sale_items"
     ? `SELECT s.rowid _n,${list.map((k) => `i.${k}`)} FROM (SELECT rowid,id FROM sales WHERE rowid>? ORDER BY rowid LIMIT 200) s JOIN sale_items i ON i.sale_id=s.id ORDER BY s.rowid,i.line`
     : `SELECT rowid _n,${list} FROM ${table} WHERE rowid>? ORDER BY rowid LIMIT ${size}`).bind(after).all<Record<string, unknown> & { _n: number }>();
@@ -48,6 +49,15 @@ export async function page(c: C) {
 }
 
 // ---- restoring one ----
+const printable = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " "); // could reach a receipt printer as commands
+/** The sale inside a held_sales row, or null if it isn't one that belongs to that row. */
+function heldData(text: string, id: unknown) {
+  if (text.length > 200_000) return null;
+  try {
+    const d = JSON.parse(text, (_, v) => (typeof v === "string" ? printable(v) : v));
+    return d.input.id === id && d.sale.id === id && Array.isArray(d.input.want) && Array.isArray(d.sale.items) ? JSON.stringify(d) : null;
+  } catch { return null; }
+}
 function clean(table: Table, row: unknown): unknown[] {
   if (!row || typeof row !== "object") throw new Fail(400, "bad_file");
   const r = row as Record<string, unknown>, no = () => new Fail(400, "bad_file", { field: table });
@@ -60,8 +70,9 @@ function clean(table: Table, row: unknown): unknown[] {
     if (kind[0] === "i") { if (!Number.isSafeInteger(v)) throw no(); return v; }
     if (typeof v !== "string") throw no();
     if (kind[0] === "b") { if (v.length > 120_000 || v.length % 2 || !/^FFD8FF[0-9A-F]+$/.test(v)) throw no(); return v; }
+    if (kind[0] === "j") { const d = heldData(v, r.id); if (!d) throw no(); return d; }
     if (v.length > 2000) throw no();
-    return v.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " "); // could reach a receipt printer as commands
+    return printable(v);
   });
 }
 /** Takes one part of the file. Nothing in the shop changes yet, and sending a part twice is harmless. */
@@ -103,6 +114,9 @@ export async function finish(c: C) {
       replace("products"), replace("shifts"), replace("cash_moves"), replace("stock_moves"),
       sql(`INSERT INTO sales(${cols("sales")}) SELECT * FROM (${file("sales")}) WHERE id NOT IN (SELECT id FROM sales)`),
       sql(`INSERT INTO sale_items(${cols("sale_items")}) SELECT * FROM (${file("sale_items")}) WHERE (sale_id,line) NOT IN (SELECT sale_id,line FROM sale_items)`),
+      // Nothing here is ever removed. A decision the shop already made stands; one it is missing comes from the file.
+      sql(`INSERT INTO held_sales(${cols("held_sales")}) SELECT * FROM (${file("held_sales")}) WHERE true ON CONFLICT(id) DO UPDATE
+        SET decided_at=excluded.decided_at,decided_by=excluded.decided_by,decision=excluded.decision WHERE held_sales.decided_at IS NULL AND excluded.decided_at IS NOT NULL`),
       sql(`INSERT INTO product_photos(${cols("product_photos")}) SELECT * FROM (${file("product_photos")}) WHERE key NOT IN (SELECT key FROM product_photos)`),
       db.prepare("UPDATE products SET photo=(SELECT key FROM product_photos WHERE product_id=products.id AND image IS NOT NULL ORDER BY created_at LIMIT 1) WHERE photo IS NOT NULL AND photo NOT IN (SELECT key FROM product_photos)"),
       // REPLACE could have swallowed a row that shares a barcode or number with another one in the file.
