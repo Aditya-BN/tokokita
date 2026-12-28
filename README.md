@@ -53,7 +53,7 @@ If a device is lost, sign in on another one with a recovery code, then remove th
 
 ## Selling without internet
 
-An open or already registered device keeps selling offline. Sales wait on that device and are sent when the connection returns. If a price or stock level changed in the meantime, the sale is kept and marked **Perlu dicek** for the owner. Clearing the browser's data before the sales are sent loses them.
+An open or already registered device keeps selling offline. Sales wait on that device and are sent when the connection returns. If a price or stock level changed in the meantime, the sale is kept and marked **Perlu dicek** for the owner. If a cashier's sale has a price the shop didn't use in the last 7 days, or a discount above the cashier limit, it waits under **Penjualan** and counts in no report, stock or drawer until the owner approves it. Clearing the browser's data before the sales are sent loses them.
 
 ## Printing
 

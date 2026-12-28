@@ -1,9 +1,12 @@
 import { totals } from "../shared/money";
+import type { Discount } from "../shared/money";
 import type { Payment, Product, Sale, SaleItem } from "../shared/types";
-import { asSettings, audit, bad, body, Fail, int, isConstraint, json, MONEY, notify, oneOf, readSettings, settings, str, uuid, type C, type SettingRow } from "./lib";
+import { asSettings, audit, bad, body, Fail, int, isConstraint, json, MONEY, notify, oneOf, readSettings, settings, str, uuid, type C, type Me, type SettingRow } from "./lib";
 import { queueMoves, queueSale, touchProducts } from "./sheets";
 
 const DAY = 86400_000;
+/** How long after a price change a till may still have been offline with the old price. */
+export const OLD_PRICE = 7 * DAY;
 const SALE = `id,number,user_name,created_at,qty,subtotal,discount,tax,tax_rate,tax_inclusive,total,payment,tendered,change_due,note,offline,flags,voided_at,voided_by,void_reason`;
 
 const readSale = (c: C, id: string) => [
@@ -18,6 +21,10 @@ function assemble(c: C, s: D1Result, i: D1Result): (Sale & { user_id: string }) 
   return { ...sale, items: c.me.role === "owner" ? items : items.map(({ cost: _, ...x }) => x) };
 }
 const out = (s: Sale & { user_id: string }) => { const { user_id: _, ...r } = s; return json({ sale: r }); };
+
+type Input = { id: string; at: number; offline: boolean; want: { id: number; qty: number; price: number }[]; discount: Discount; payment: Payment; note: string; expected: number; tendered: number };
+/** A sale the owner approved: whose it was, and everything as it was worked out when it came in. */
+type Approved = { me: Pick<Me, "id" | "name">; shift: string | null; flags: string; tax_rate: number; tax_inclusive: boolean };
 
 export async function create(c: C) {
   const b = await body(c.req), id = uuid(b.id, "id"), now = Date.now();
@@ -35,21 +42,32 @@ export async function create(c: C) {
   const payment = oneOf<Payment>(b.payment, "payment", ["cash", "qris", "transfer"]);
   const note = str(b.note, "note", 200);
   const expected = int(b.expected, "expected", 0, MONEY * 10);
+  const tendered = payment === "cash" ? int(b.tendered, "tendered", 0, MONEY * 10) : 0;
+  return record(c, { id, at, offline, want, discount, payment, note, expected, tendered });
+}
 
-  const db = c.env.DB;
+async function record(c: C, input: Input, ok?: Approved) {
+  const { id, at, offline, want, discount, payment, note, expected } = input, now = Date.now(), db = c.env.DB, me = ok?.me ?? c.me;
+  const ask = JSON.stringify(want.map((w) => w.id));
   // One trip to the database to read and one to write, so checkout stays quick on a slow line.
-  const [set, prods, shifts, s0, i0] = await db.batch([
+  const [set, prods, shifts, old, held, s0, i0] = await db.batch([
     readSettings(c.env),
-    db.prepare("SELECT id,name,barcode,price,cost,track_stock,archived FROM products WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(want.map((w) => w.id))),
-    db.prepare("SELECT id FROM shifts WHERE user_id=? AND closed_at IS NULL").bind(c.me.id),
+    db.prepare("SELECT id,name,barcode,price,cost,track_stock,archived FROM products WHERE id IN (SELECT value FROM json_each(?))").bind(ask),
+    db.prepare("SELECT id FROM shifts WHERE user_id=? AND closed_at IS NULL").bind(me.id),
+    db.prepare("SELECT product_id,price FROM product_prices WHERE until>=? AND product_id IN (SELECT value FROM json_each(?))").bind(now - OLD_PRICE, ask),
+    db.prepare("SELECT user_id FROM held_sales WHERE id=?").bind(id),
     ...readSale(c, id),
   ]);
   // A retry after a dropped connection sends the same id and must get the same sale back.
   const before = assemble(c, s0, i0);
-  if (before) { if (before.user_id !== c.me.id) throw new Fail(409, "conflict"); return out(before); }
-  const s = asSettings(set.results as SettingRow[]), shift = shifts.results[0] as { id: string } | undefined;
+  if (before) { if (before.user_id !== me.id) throw new Fail(409, "conflict"); return out(before); }
+  const waiting = held.results[0] as { user_id: string } | undefined;
+  if (waiting && !ok) { if (waiting.user_id !== me.id) throw new Fail(409, "conflict"); return json({ held: true }); }
+  const s = { ...asSettings(set.results as SettingRow[]), ...(ok && { tax_rate: ok.tax_rate, tax_inclusive: ok.tax_inclusive }) };
+  const shift = ok ? ok.shift : (shifts.results[0] as { id: string } | undefined)?.id ?? null;
   const byId = new Map((prods.results as unknown as Product[]).map((p) => [p.id, p]));
-  const flags: string[] = [];
+  const used = new Set((old.results as { product_id: number; price: number }[]).map((r) => `${r.product_id}:${r.price}`));
+  let flags: string[] = [], hold = false;
   const lines = want.map((w, i) => {
     const p = byId.get(w.id);
     if (!p) throw new Fail(409, "product_gone");
@@ -58,6 +76,8 @@ export async function create(c: C) {
       // Online, the shop's current price always wins. Offline, the customer already paid, so record it and flag it for the owner.
       if (!offline) throw new Fail(409, "price_changed");
       if (!flags.includes("price")) flags.push("price");
+      // A price the shop never had lately can't come from a till that was merely offline.
+      if (!used.has(`${p.id}:${w.price}`)) hold = true;
     }
     return { line: i + 1, product_id: p.id, name: p.name, barcode: p.barcode, price: w.price, cost: p.cost ?? 0, qty: w.qty, total: w.price * w.qty, track: p.track_stock };
   });
@@ -65,19 +85,32 @@ export async function create(c: C) {
   if (t.subtotal > MONEY) throw bad("items");
   if (c.me.role !== "owner" && t.discount > Math.round((t.subtotal * s.cashier_discount) / 100)) {
     if (!offline) throw new Fail(403, "discount_limit", { max: s.cashier_discount });
-    flags.push("discount");
+    flags.push("discount"); hold = true;
   }
   if (t.total !== expected) {
     if (!offline) throw new Fail(409, "price_changed");
     flags.push("total");
   }
-  let tendered = payment === "cash" ? int(b.tendered, "tendered", 0, MONEY * 10) : t.total;
+  const tendered = payment === "cash" ? input.tendered : t.total;
   if (tendered < t.total) {
     if (!offline) throw bad("tendered");
     flags.push("short");
   }
   const change = Math.max(0, tendered - t.total);
   const qty = lines.reduce((n, l) => n + l.qty, 0);
+  if (ok) flags = ok.flags.split(",");
+  else if (hold && c.me.role !== "owner") {
+    const sale: Sale = {
+      id, number: "", user_name: me.name, created_at: at, qty, ...t, tax_rate: s.tax_rate, tax_inclusive: s.tax_inclusive ? 1 : 0, payment, tendered, change_due: change, note,
+      offline: 1, flags: flags.join(","), voided_at: null, voided_by: null, void_reason: null,
+      items: lines.map(({ cost: _, track: _t, ...l }) => ({ ...l, shop_price: byId.get(l.product_id)!.price })),
+    };
+    await db.prepare(`INSERT INTO held_sales(id,user_id,user_name,shift_id,created_at,received_at,total,flags,data)
+      SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9 WHERE NOT EXISTS(SELECT 1 FROM sales WHERE id=?1) ON CONFLICT(id) DO NOTHING`)
+      .bind(id, me.id, me.name, shift, at, now, t.total, sale.flags, JSON.stringify({ input, sale } satisfies Held)).run();
+    notify(c, [{ type: "sale", to: "owner" }]);
+    return json({ held: true });
+  }
   const local = new Date(at + s.tz * 3600_000).toISOString();
   const day = local.slice(2, 10).replace(/-/g, "");
   const items = JSON.stringify(lines);
@@ -87,10 +120,15 @@ export async function create(c: C) {
   let done: D1Result[];
   try {
     done = await db.batch([
+      ...(ok ? [
+        ...decide(c, id, "approved", now), audit(c.env, c.me.name, "sale.approve", `${me.name}: ${t.total}`),
+        // That drawer may be closed and counted by now. The cash was in it, so it belongs in the expected amount.
+        db.prepare("UPDATE shifts SET expected_cash=expected_cash+? WHERE id=? AND closed_at IS NOT NULL").bind(payment === "cash" ? t.total : 0, shift),
+      ] : []),
       db.prepare("INSERT INTO counters(name,value) VALUES(?,1) ON CONFLICT(name) DO UPDATE SET value=value+1").bind(`day:${day}`),
       db.prepare(`INSERT INTO sales(id,number,user_id,user_name,shift_id,created_at,recorded_at,qty,subtotal,discount,tax,tax_rate,tax_inclusive,total,payment,tendered,change_due,note,offline,flags)
         SELECT ?1, ?2||'-'||printf('%04d',value), ?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20 FROM counters WHERE name='day:'||?2`)
-        .bind(id, day, c.me.id, c.me.name, shift?.id ?? null, at, now, qty, t.subtotal, t.discount, t.tax, s.tax_rate, s.tax_inclusive ? 1 : 0, t.total, payment, tendered, change, note, offline ? 1 : 0, flags.join(",")),
+        .bind(id, day, me.id, me.name, shift, at, now, qty, t.subtotal, t.discount, t.tax, s.tax_rate, s.tax_inclusive ? 1 : 0, t.total, payment, tendered, change, note, offline ? 1 : 0, flags.join(",")),
       db.prepare(`INSERT INTO sale_items(sale_id,line,product_id,name,barcode,price,cost,qty,total)
         SELECT ?1,value->>'line',value->>'product_id',value->>'name',value->>'barcode',value->>'price',value->>'cost',value->>'qty',value->>'total' FROM json_each(?2)`).bind(id, items),
       db.prepare("UPDATE products SET sold=sold+j.qty, stock=stock-j.qty*j.track FROM (SELECT value->>'product_id' id,value->>'qty' qty,value->>'track' track FROM json_each(?)) j WHERE products.id=j.id").bind(items),
@@ -101,16 +139,18 @@ export async function create(c: C) {
         db.prepare("UPDATE sales SET flags=CASE WHEN flags='' THEN 'stock' ELSE flags||',stock' END WHERE id=?1 AND EXISTS(SELECT 1 FROM products WHERE stock<0 AND id IN (SELECT value->>'id' FROM json_each(?2)))").bind(id, tracked),
       ] : []),
       db.prepare(`INSERT INTO stock_moves(product_id,type,qty,balance,note,ref,user_name,created_at)
-        SELECT p.id,'sale',-(j.value->>'qty'),p.stock,(SELECT number FROM sales WHERE id=?1),?1,?2,?3 FROM json_each(?4) j JOIN products p ON p.id=j.value->>'id'`).bind(id, c.me.name, now, tracked),
+        SELECT p.id,'sale',-(j.value->>'qty'),p.stock,(SELECT number FROM sales WHERE id=?1),?1,?2,?3 FROM json_each(?4) j JOIN products p ON p.id=j.value->>'id'`).bind(id, me.name, now, tracked),
       ...(s.sheet_id ? [...queueSale(c.env, id, "sale"), ...queueMoves(c.env, id), touchProducts(c.env, ids)] : []),
       ...readSale(c, id), readStock(c, ids),
     ]);
   } catch (e) {
     if (isConstraint(e, "ok = 1")) {
+      // Two approvals at once: the first one counts and both get its sale. A rejection that came first stands.
+      if (ok) { const again = await withItems(c, id); if (again) return out(again); throw new Fail(409, "held_done"); }
       const short = await db.prepare("SELECT p.id,p.name,p.stock FROM products p JOIN json_each(?) j ON p.id=j.value->>'id' WHERE p.stock<j.value->>'qty'").bind(tracked).all();
       throw new Fail(409, "out_of_stock", { items: short.results });
     }
-    if (isConstraint(e, "sales.id")) { const again = await withItems(c, id); if (again?.user_id === c.me.id) return out(again); }
+    if (isConstraint(e, "sales.id")) { const again = await withItems(c, id); if (again?.user_id === me.id) return out(again); }
     throw e;
   }
   const [s1, i1, stock] = done.slice(-3);
@@ -121,6 +161,40 @@ export async function create(c: C) {
 const readStock = (c: C, ids: number[]) => c.env.DB.prepare("SELECT id,stock FROM products WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids));
 const announce = (c: C, stock: D1Result) =>
   notify(c, [{ type: "stock", data: (stock.results as { id: number; stock: number }[]).map((r) => [r.id, r.stock]) }, { type: "sale", to: "owner" }]);
+
+// ---- offline sales waiting for the owner ----
+type Held = { input: Input; sale: Sale };
+type HeldRow = { user_id: string; user_name: string; shift_id: string | null; flags: string; data: string; decision: "approved" | "rejected" | null };
+const readHeld = async (c: C) => {
+  const id = uuid(c.p.id, "id"), row = await c.env.DB.prepare("SELECT * FROM held_sales WHERE id=?").bind(id).first<HeldRow>();
+  if (!row) throw new Fail(404, "not_found");
+  return { id, row };
+};
+/** Fails the surrounding batch if someone already decided. */
+const decide = (c: C, id: string, decision: "approved" | "rejected", now: number) => [
+  c.env.DB.prepare("UPDATE held_sales SET decided_at=?,decided_by=?,decision=? WHERE id=? AND decided_at IS NULL").bind(now, c.me.name, decision, id),
+  c.env.DB.prepare("INSERT INTO tx_guard(ok) SELECT 0 WHERE changes()<>1"),
+];
+export async function heldList(c: C) {
+  const { results } = await c.env.DB.prepare("SELECT data FROM held_sales WHERE decided_at IS NULL AND (?1 OR user_id=?2) ORDER BY created_at LIMIT 100")
+    .bind(c.me.role === "owner" ? 1 : 0, c.me.id).all<{ data: string }>();
+  return json({ sales: results.map((r) => (JSON.parse(r.data) as Held).sale) });
+}
+export async function heldApprove(c: C) {
+  const { row } = await readHeld(c);
+  if (row.decision === "rejected") throw new Fail(409, "held_done");
+  const { input, sale } = JSON.parse(row.data) as Held;
+  return record(c, input, { me: { id: row.user_id, name: row.user_name }, shift: row.shift_id, flags: row.flags, tax_rate: sale.tax_rate, tax_inclusive: !!sale.tax_inclusive });
+}
+export async function heldReject(c: C) {
+  const { id, row } = await readHeld(c), { sale } = JSON.parse(row.data) as Held;
+  if (row.decision === "rejected") return json({ ok: true });
+  try {
+    await c.env.DB.batch([...decide(c, id, "rejected", Date.now()), audit(c.env, c.me.name, "sale.reject", `${row.user_name}: ${sale.total}`)]);
+  } catch (e) { throw isConstraint(e, "ok = 1") ? new Fail(409, "held_done") : e; }
+  notify(c, [{ type: "sale", to: "owner" }]);
+  return json({ ok: true });
+}
 
 export async function list(c: C) {
   const q = c.url.searchParams, num = (k: string, or: number) => Number(q.get(k)) || or;

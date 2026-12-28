@@ -52,7 +52,7 @@ test("a cashier joins through a one-time link and sees no cost prices", async ()
 });
 test("a cashier cannot reach any owner function", async () => {
   const p = ids.Roti;
-  for (const [m, u, b] of [["POST", "/api/products", {}], ["PUT", `/api/products/${p}`, {}], ["POST", "/api/products/import", {}], ["POST", "/api/stock", {}], ["GET", "/api/stock/moves"], ["GET", `/api/products/${p}/photos`], ["POST", `/api/products/${p}/photos`, {}], ["DELETE", "/api/photos/abcdefghijkl"], ["PUT", "/api/photos/abcdefghijkl/vec", {}], ["POST", "/api/vision/learn", {}], ["POST", "/api/read/product", {}], ["POST", "/api/read/receipt", {}], ["POST", "/api/stock/delivery", {}], ["GET", "/api/report?from=0&to=1"], ["PUT", "/api/settings", {}], ["GET", "/api/people"], ["POST", "/api/people", {}], ["POST", `/api/people/${uid()}/device`], ["POST", `/api/people/${uid()}/active`], ["DELETE", "/api/devices/x"], ["POST", "/api/recovery"], ["GET", "/api/audit"], ["GET", "/api/backup/sales"], ["GET", "/api/sheet"], ["POST", "/api/sheet", {}], ["POST", "/api/sheet/script"], ["POST", "/api/sheet/rebuild"], ["DELETE", "/api/sheet"], ["POST", `/api/sales/${uid()}/void`, {}]])
+  for (const [m, u, b] of [["POST", "/api/products", {}], ["PUT", `/api/products/${p}`, {}], ["POST", "/api/products/import", {}], ["POST", "/api/stock", {}], ["GET", "/api/stock/moves"], ["GET", `/api/products/${p}/photos`], ["POST", `/api/products/${p}/photos`, {}], ["DELETE", "/api/photos/abcdefghijkl"], ["PUT", "/api/photos/abcdefghijkl/vec", {}], ["POST", "/api/vision/learn", {}], ["POST", "/api/read/product", {}], ["POST", "/api/read/receipt", {}], ["POST", "/api/stock/delivery", {}], ["GET", "/api/report?from=0&to=1"], ["PUT", "/api/settings", {}], ["GET", "/api/people"], ["POST", "/api/people", {}], ["POST", `/api/people/${uid()}/device`], ["POST", `/api/people/${uid()}/active`], ["DELETE", "/api/devices/x"], ["POST", "/api/recovery"], ["GET", "/api/audit"], ["GET", "/api/backup/sales"], ["GET", "/api/sheet"], ["POST", "/api/sheet", {}], ["POST", "/api/sheet/script"], ["POST", "/api/sheet/rebuild"], ["DELETE", "/api/sheet"], ["POST", `/api/sales/${uid()}/void`, {}], ["POST", `/api/held/${uid()}/approve`], ["POST", `/api/held/${uid()}/reject`]])
     assert.equal((await cashier.api(m, u, b)).status, 403, `${m} ${u}`);
 });
 test("Google Sheets connects through the pasted script, and explains each setup mistake", async () => {
@@ -184,6 +184,22 @@ for (const status of [429, 200]) test(`a ${status} page that isn't the app's own
   await cashier.tap("[data-tab=sales]"); const listed = cashier.waitForResponse("**/api/products"); await cashier.tap(".unsent .btn"); await listed;
   const q = await waiting(); assert.equal(q.length, 1); assert.equal(q[0].error, undefined);
   await cashier.unroute("**/api/sales"); await cashier.tap(".unsent .btn"); await cashier.waitForFunction(() => localStorage.queue === "[]", null, { timeout: 8000 }); assert.equal(t.sql("SELECT COUNT(*) n FROM sales")[0].n, n + 1);
+});
+test("an invented offline price or discount waits for the owner and counts only once approved", async () => {
+  const p = ids.Roti, price = 7000, send = (o, x = {}) => { const s = sale([{ id: p, qty: 1, price: 1, ...o }], { offline: true, ...x }); return cashier.api("POST", "/api/sales", s).then((r) => ({ ...r, s })); };
+  const state = () => t.sql(`SELECT (SELECT COUNT(*) FROM sales) n,(SELECT stock FROM products WHERE id=${p}) stock,(SELECT COUNT(*) FROM held_sales WHERE decided_at IS NULL) held`)[0], a = state();
+  const fake = await send({}); assert.equal(fake.status, 200); assert.equal(fake.held, true); assert.equal((await cashier.api("POST", "/api/sales", fake.s)).held, true, "sent twice");
+  assert.equal((await owner.api("POST", "/api/sales", fake.s)).status, 409); assert.deepEqual(state(), { ...a, held: 1 });
+  // Roti was 6000 until a moment ago, so a till that was offline may still say so. Eight days later it may not.
+  assert.ok((await send({ price: 6000 })).sale.number); t.sql(`UPDATE product_prices SET until=until-8*86400000 WHERE product_id=${p}`); const stale = await send({ price: 6000 }); assert.equal(stale.held, true);
+  const cut = await send({ price }, { discount: { type: "amount", value: 6999 }, expected: 1 }); assert.equal(cut.held, true);
+  const mine = (await cashier.api("GET", "/api/held")).sales; assert.equal(mine.length, 3); assert.ok(!JSON.stringify(mine).includes("cost"));
+  await owner.click("[data-tab=sales]"); await owner.click(".held .cell >> text=Rp6.000"); assert.match(await owner.textContent("dialog"), /harga toko Rp7\.000/); await owner.click("dialog footer .main"); await owner.waitForSelector("dialog", { state: "detached" });
+  assert.deepEqual(state(), { n: a.n + 2, stock: a.stock - 2, held: 2 }); assert.deepEqual(t.sql(`SELECT user_name,total,offline,flags FROM sales WHERE id='${stale.s.id}'`), [{ user_name: "Budi", total: 6000, offline: 1, flags: "price" }]);
+  assert.equal((await owner.api("POST", `/api/held/${fake.s.id}/reject`)).status, 200); assert.equal((await owner.api("POST", `/api/held/${fake.s.id}/approve`)).error, "held_done"); assert.equal((await cashier.api("POST", "/api/sales", fake.s)).held, true);
+  const both = await Promise.all([1, 2].map(() => owner.api("POST", `/api/held/${cut.s.id}/approve`))); assert.deepEqual(both.map((x) => x.sale?.total), [1, 1]);
+  assert.deepEqual(state(), { n: a.n + 3, stock: a.stock - 3, held: 0 }); assert.equal(t.sql("SELECT COUNT(*) n FROM held_sales")[0].n, 3, "nothing is deleted");
+  assert.deepEqual(t.sql("SELECT p.name FROM products p WHERE p.stock<>COALESCE((SELECT SUM(qty) FROM stock_moves WHERE product_id=p.id),0)"), []); await owner.waitForSelector(".held", { state: "detached", timeout: 5000 });
 });
 test("the app locks, and opening it asks for the fingerprint by itself", async () => {
   await owner.evaluate(() => sessionStorage.clear()); await owner.reload(); await owner.waitForSelector(".till", { timeout: 8000 });

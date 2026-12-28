@@ -41,6 +41,9 @@ const routes: [string, string, Who, Handler][] = [
   ["GET", "/api/sales", "any", sales.list],
   ["GET", "/api/sales/:id", "any", sales.get],
   ["POST", "/api/sales/:id/void", "fresh", sales.cancel],
+  ["GET", "/api/held", "any", sales.heldList],
+  ["POST", "/api/held/:id/approve", "fresh", sales.heldApprove],
+  ["POST", "/api/held/:id/reject", "fresh", sales.heldReject],
 
   ["GET", "/api/shift", "any", office.shift],
   ["POST", "/api/shift/open", "any", office.shiftOpen],
@@ -115,6 +118,7 @@ export default {
     ctx.waitUntil(Promise.all([
       env.DB.batch([
         env.DB.prepare("DELETE FROM sessions WHERE expires_at<?").bind(now),
+        env.DB.prepare("DELETE FROM product_prices WHERE until<?").bind(now - sales.OLD_PRICE),
         env.DB.prepare("DELETE FROM used_challenges WHERE expires_at<?").bind(now),
         env.DB.prepare("DELETE FROM counters WHERE name LIKE 'ai:%' AND name<?").bind(`ai:${new Date(now - 3 * 86400_000).toISOString().slice(0, 10)}`),
         env.DB.prepare("DELETE FROM invites WHERE expires_at<?").bind(now - 7 * 86400_000),

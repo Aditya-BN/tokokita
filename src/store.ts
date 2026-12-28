@@ -286,7 +286,8 @@ export async function flush() {
     for (const q of queue.value.filter((x) => x.user.id === user.value?.id)) {
       const { user: _u, local: _l, error: _e, ...input } = q;
       try {
-        await api("POST", "/api/sales", input);
+        const { held } = await api<{ held?: boolean }>("POST", "/api/sales", input);
+        if (held) toast(t("held_sent"), { bad: true });
         queue.value = queue.value.filter((x) => x.id !== q.id);
       } catch (e) {
         const x = e as ApiError;
