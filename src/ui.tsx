@@ -79,7 +79,7 @@ export const theme = () => load<Theme>("theme", "auto");
 export function paint() {
   const x = theme(), dark = x === "dark" || (x === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0d1512" : "#f3f6f4");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#121214" : "#f3f6f4");
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paint);
 
